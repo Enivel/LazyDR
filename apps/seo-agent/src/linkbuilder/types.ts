@@ -260,6 +260,10 @@ export type Job = {
   /** rel of the published link as seen on the page: dofollow / nofollow / ugc / sponsored. */
   linkRel: string | null;
   siteLinkType: string | null;
+  /** 任务创建时确定的推广页，探索任务为空。 */
+  targetUrl?: string | null;
+  /** 与 siteLinkType 相同，便于跨站点和任务接口查询。 */
+  linkType?: string | null;
   batchId: string;
   kind: JobKind;
   projectId: string | null;

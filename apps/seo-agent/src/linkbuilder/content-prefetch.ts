@@ -79,6 +79,26 @@ export type ContentPrefetchDeps = {
   retryDelayMs?: number;
 };
 
+// 模型报错常带请求正文、地址或凭据。日志与健康接口只使用固定分类和数字状态码。
+function prefetchFailure(err: unknown) {
+  if (err instanceof ModelUnavailableError) return err.reason === "balance" ? "模型余额不足" : "模型认证失败";
+  if (err instanceof ModelServiceError && Number.isInteger(err.status) && err.status! >= 400 && err.status! <= 599) return `模型服务 HTTP ${err.status}`;
+  const message = err instanceof Error ? err.message : "";
+  if (/timeout|timed out|超时/i.test(message)) return "模型请求超时";
+  if (/empty reply|empty response|空回复|空响应|空内容/i.test(message)) return "模型返回空内容";
+  if (/JSON|格式|解析/i.test(message)) return "模型返回格式无效";
+  if (/network|fetch failed|ECONN|ENOTFOUND|网络/i.test(message)) return "网络连接失败";
+  return err instanceof ModelServiceError ? "模型服务异常" : "预生成处理异常";
+}
+
+type PrefetchDiagnostic = {
+  at: string;
+  jobId: string;
+  attempt: number;
+  outcome: "retry" | "fallback" | "paused";
+  reason: string;
+};
+
 export type ContentPrefetchStats = {
   enabled: boolean;
   concurrency: number;
@@ -86,6 +106,7 @@ export type ContentPrefetchStats = {
   generated: number;
   retried: number;
   failed: number;
+  lastIssue: PrefetchDiagnostic | null;
 };
 
 /**
@@ -100,6 +121,7 @@ export class ContentPrefetcher {
   private generated = 0;
   private retried = 0;
   private failed = 0;
+  private lastIssue: PrefetchDiagnostic | null = null;
   private pausedByModelErrorUntil = 0;
 
   constructor(private readonly deps: ContentPrefetchDeps = {}) {}
@@ -121,7 +143,17 @@ export class ContentPrefetcher {
       generated: this.generated,
       retried: this.retried,
       failed: this.failed,
+      lastIssue: this.lastIssue,
     };
+  }
+
+  private diagnose(store: LinkStore, job: Job, error: unknown, attempt: number, outcome: PrefetchDiagnostic["outcome"]) {
+    const reason = prefetchFailure(error);
+    this.lastIssue = { at: new Date().toISOString(), jobId: job.id, attempt, outcome, reason };
+    const next = outcome === "retry" ? "将重试" : outcome === "paused" ? "预生成暂停 60 秒" : "执行阶段仍可现场生成";
+    const message = `后台正文预生成第 ${attempt} 次失败（${reason}），${next}`;
+    console.warn(`[prefetch] job=${job.id} ${message}`);
+    try { store.addEvent(job.id, message, "warn"); } catch { /* 关闭期间不让诊断打断退出。 */ }
   }
 
   /** 扫描队列并补满预生成并发槽位（非阻塞，立即返回本次派发数）。 */
@@ -141,7 +173,11 @@ export class ContentPrefetcher {
       if (retryAfter > nowMs) continue;
       this.inFlight.add(job.id);
       launched += 1;
-      void this.prefetchOne(store, job).finally(() => {
+      void this.prefetchOne(store, job).catch(error => {
+        this.failed++;
+        this.failedUntil.set(job.id, Date.now() + 2 * 60_000);
+        this.diagnose(store, job, error, 1, "fallback");
+      }).finally(() => {
         this.inFlight.delete(job.id);
       });
     }
@@ -244,11 +280,13 @@ export class ContentPrefetcher {
       } catch (err) {
         if (err instanceof ModelUnavailableError) {
           this.pausedByModelErrorUntil = Date.now() + 60_000;
+          this.diagnose(store, job, err, attempt + 1, "paused");
           return;
         }
         lastErr = err;
         if (attempt < 2) {
           this.retried += 1;
+          this.diagnose(store, job, err, attempt + 1, "retry");
           await new Promise((r) => setTimeout(r, baseDelay * (attempt + 1)));
         }
       }
@@ -258,9 +296,7 @@ export class ContentPrefetcher {
     if (lastErr instanceof ModelServiceError) {
       this.pausedByModelErrorUntil = Date.now() + 60_000;
     }
-    if (lastErr) {
-      store.addEvent(job.id, `后台正文预生成暂缓（将由执行阶段现场生成）：${lastErr instanceof Error ? lastErr.message.slice(0, 120) : String(lastErr)}`, "info");
-    }
+    this.diagnose(store, job, lastErr, 3, "fallback");
   }
 }
 

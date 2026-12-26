@@ -1,35 +1,41 @@
 # `@seo-tools/mcp`
 
-SEO 外链工作台的本地 MCP Server（Stdio 协议），通过本机 HTTP 调用运行中的 `seo-agent`（默认 `http://127.0.0.1:4111`）。
+`seo-tools` 是本机 stdio 服务。客户端、工作台、API 在同一台电脑上运行。先核对旧客户端中是否有指向云端或其他机器的连接，避免同名误用。只给可信客户端授权。
 
-## 前置条件
+## 安装与检查
 
-1. 编译 MCP Server：
-   ```bash
-   pnpm build:mcp
-   ```
-2. 确保本地工作台后端已启动：
-   ```bash
-   pnpm services
-   ```
+```sh
+pnpm install --frozen-lockfile
+pnpm doctor
+pnpm build:mcp
+pnpm -s mcp:config
+```
 
-## 客户端接入配置
+将最后一条命令输出的 JSON 合并进客户端。它只打印配置，不修改客户端。`command` 是当前 Node.js 24 或更高版本的绝对路径，`args` 只包含本仓库 `apps/mcp/dist/index.js` 的绝对路径。GUI 和非交互终端可能不会加载 nvm。升级 Node 后重新生成配置。
 
-将示例路径替换为实际的绝对路径。在任意支持 Stdio MCP 的客户端（Antigravity、Claude Code、Cursor、Claude Desktop 等）中加入如下配置：
+检查已有队列和公共库偏好后，用 `pnpm services` 启动工作台及 API。自定义端口时，对 `pnpm services`、`pnpm -s mcp:config` 和 `pnpm skill:install` 使用相同的 `SEO_LOCAL_WEB_PORT`、`SEO_LOCAL_AGENT_PORT`。
 
 ```json
 {
   "mcpServers": {
     "seo-tools": {
-      "command": "node",
+      "command": "/absolute/path/to/node",
       "args": ["/absolute/path/to/LazyDR/apps/mcp/dist/index.js"],
       "env": {
-        "SEO_AGENT_BASE_URL": "http://127.0.0.1:4111"
+        "SEO_AGENT_BASE_URL": "http://127.0.0.1:4111",
+        "SEO_LOCAL_WEB_PORT": "3100"
       }
     }
   }
 }
 ```
+
+## 核对工作台
+
+1. 先只读请求工作台 `GET http://127.0.0.1:3100/api/auth/me`，核对 `mode=local`、`role=admin`、`isAdmin=true`、`authenticated=false` 和 `tenant=null`。再从同一地址读取 `/skill.md`。只接受 HTTP 回环地址 `127.0.0.1` 或 `localhost` 加实际端口，禁止跟随重定向。
+2. 首选同源 HTTP。若使用上面核实过的本机 MCP，每次业务请求前它还会核对两个端口及与 API `/health` 共享的启动标识。该标识用于发现串接实例，不能替代对本机和客户端的信任。分开启动的开发进程没有该标识，此时用工作台同源 HTTP。
+3. 连接检查只调用 `list_projects` 和 `get_runner_status`。不要创建任务、启动旧队列或调用付费接口。需要持久化指引时，可在仓库根目录运行 `pnpm skill:install`，已有自定义 [Skill](../../skills/lazydr/SKILL.md) 会保留。
+4. 使用 `list_batches({batchId})` 查看 `jobIds`，`list_jobs({jobIds})` 从 `records` 读取结果。调度手动暂停时，显式指定 1 至 5 个站点的批次默认可能直接执行。只要求排队时先确认暂停，再传 `runWhilePaused=false`。全局开启时该参数不会暂停队列。
 
 ## 工具一览（27 个）
 

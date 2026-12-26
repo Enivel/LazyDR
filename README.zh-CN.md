@@ -26,10 +26,20 @@
 git clone https://github.com/Enivel/LazyDR.git
 cd LazyDR
 pnpm install --frozen-lockfile
+pnpm doctor
 pnpm services
 ```
 
 访问 [http://127.0.0.1:3100](http://127.0.0.1:3100)。第一次启动会先构建网页。API 监听 `127.0.0.1:4111`。按 **Ctrl+C** 同时停止两个服务。本地工作台有管理员权限，请将这两个端口仅用于本机，避免暴露到公网或局域网。
+
+### 换机或升级前先检查
+
+`pnpm doctor` 只检查本机环境和已停服的数据库。它不启动服务、不联网、不运行 DataForSEO，也不会验证模型密钥。若发现运行锁或数据库不可读，先核对服务与备份。不要删除运行中的锁文件。
+
+- **旧队列可能立即开始执行。** `runner_enabled` 和 `cloud_sync_enabled` 一旦在工作台保存，优先于 `PUBLISH_RUNNER_ENABLED` 和 `SEO_CLOUD_ENABLED`。首次使用空库时可在 `apps/seo-agent/.env.local` 预设这两项。已有库请先在原工作台核对选项、运行中批次、单独放行和中断任务，再停服备份。
+- 全局暂停时，单独放行的任务和可安全恢复的运行中任务仍可能执行。有提交意图的中断任务只核验。请勿用生产队列做测试，普通新任务遵循原有调度顺序。需要隔离验证时使用合成数据和测试套件。
+- 备份数据库时保管好 `data/publication-auth.key`。**不要把 `~/.local/state/lazydr/` 复制到另一台机器**。换机、更换库路径或首次升级未绑定的旧版会换发设备身份。若管理员固定了 `SEO_CLOUD_DEVICE_ID`，为新设备设置不同的值。详见[迁移与数据说明](PRIVACY.md#公共库与本机数据)。
+- macOS 会继承系统 HTTP 代理和直连例外。设置 `NO_PROXY` 或 `no_proxy` 可补充模型网关的主机名、IP 或网段。这只影响出站请求，Web 和 API 始终只监听 `127.0.0.1`。
 
 ## 跑通第一个项目
 
@@ -37,6 +47,8 @@ pnpm services
 2. 在 **设置 → 模型与 API 配置** 填写模型接口、模型名与密钥，测试连通性。站点要求 Google 登录时，按提示在 Ego 里登录。
 3. 在 **项目** 中添加一个有权管理的项目，在 **外链库管理** 中加入一个允许提交的站点。第一次建议先执行探索，检查表单和要求。执行发布任务会实际向目标网站提交内容。
 4. 遇到需要本人验证的步骤，在 Ego 里完成后回到工作台继续。工作台会分别显示已提交、等待审核和已核验上线等状态。
+
+登录检查使用 Google 账号页的可见信号，无需开启 Cookie 读取。登录状态“待确认”可能是网络错误或二步验证，处理后再确认。单独检查登录状态不会启动调度。全局因 Google 暂停时，必须确认已登录才能解除。
 
 如果 Ego 里登录了多个 Google 账号，可参考[配置示例](apps/seo-agent/.env.example)，在 `apps/seo-agent/.env.local` 中用 `PUBLISH_ACCOUNT_EMAIL` 指定账号。部分站点发现与指标功能需另外配置 DataForSEO CLI，调用可能产生费用。[AI 站点分类](CONTRIBUTING.md#optional-site-classification)另有运行要求。
 
@@ -48,13 +60,17 @@ pnpm services
 
 ## 接入本机 AI 助手
 
-服务启动后，在同一台电脑打开[本机接入说明](http://127.0.0.1:3100/skill.md)。使用 stdio MCP 客户端时，先运行 `pnpm build:mcp`，再按 [MCP 配置](apps/mcp/README.md)填写本地路径。工具包含创建任务和实际发布的能力，请只授权可信客户端。
+在**运行工作台的同一台电脑**上，让助手先只读请求 `GET /api/auth/me`，核对 `mode=local`、`role=admin`、`isAdmin=true`、`authenticated=false`、`tenant=null`，再读取同源 [`/skill.md`](http://127.0.0.1:3100/skill.md)。禁止跟随重定向和回退到远程 MCP。不同电脑上的助手需要在工作台这台电脑上运行本机执行端。
+
+- [持久化 Skill](skills/lazydr/SKILL.md) 可用 `pnpm skill:install` 安装到 `~/.agents/skills/lazydr/SKILL.md`。已有自定义文件会保留。客户端需支持该目录并重新加载。
+- [本机 MCP](apps/mcp/README.md) 用 `pnpm build:mcp` 构建，再运行 `pnpm -s mcp:config` 输出当前 Node 和脚本的绝对路径。只将配置加入可信客户端。若有指向云端或旧机器的同名连接，请先核对并停用冲突项。接入验证只读，不创建、重试或发布任务。
+- 状态用 `GET /api/publish/runner/status`，按任务用 `GET /api/publish/jobs?jobId=A&jobId=B`。新批次请保存 `batch.id` 和 `jobIds`。`queued` 只表示排队，`submitted` 是已提交，`live` 才表示已核验上线。
 
 ## 维护
 
 | 场景 | 操作 |
 | --- | --- |
-| 修改端口 | 运行 `SEO_LOCAL_WEB_PORT=3200 SEO_LOCAL_AGENT_PORT=4211 pnpm services`，同步修改 MCP 配置和本地提示词里的地址。 |
+| 修改端口 | 运行 `SEO_LOCAL_WEB_PORT=3200 SEO_LOCAL_AGENT_PORT=4211 pnpm services`，用同样的端口变量重新生成 MCP 配置和本机 Skill。 |
 | 备份 | 停止服务后，妥善保存 `apps/seo-agent/data/`、目录内的凭据密钥和本地环境文件。请勿公开这些文件。 |
 | 升级 | 先备份，拉取所需版本，执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，再用 `pnpm services` 启动。 |
 | 排查问题 | 在本机查看 `logs/agent.log` 和 `logs/web.log`。同一数据库只运行一套服务。 |

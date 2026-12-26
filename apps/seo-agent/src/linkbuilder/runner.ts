@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import type { GoogleSessionState } from "./ego-session-guards.mjs";
 import { getSeoDatabase } from "../db/seo-database.js";
 import { EVIDENCE_DIR, drainBoostJudgments, resumePublicPageAudits, runJob, verifyJob, type HumanDecision, type HumanWaitWindow } from "./agent.js";
 import { pruneEvidenceDirectory } from "./failure-bundle.js";
@@ -5,6 +7,7 @@ import { browserManager } from "./browser.js";
 import { cloudSync } from "./cloud-sync.js";
 import { contentPrefetcher } from "./content-prefetch.js";
 import { dispatchSessionInput, type IBrowserSession } from "./ego-browser.js";
+import { formatManagedSpaceName, type EgoSpaceInfo } from "./ego-window-registry.mjs";
 import { GoogleSignedOutError } from "./google-auth.js";
 import { runHttpDirectJob } from "./http-submitter.js";
 import { appendHumanTextEvent, type HumanFocusMeta, type HumanTraceEvent } from "./human-trace.js";
@@ -80,7 +83,9 @@ export class LinkRunner {
   private lastCloudPull = 0;
   private lastSpaceSweep = 0;
   private spaceSweepRunning = false;
-  private lastGoogleCheck = Date.now();
+  private lastGoogleCheck = 0;
+  private nextEgoProcessCheck = 0;
+  private googleCheck: Promise<void> | null = null;
   private verifying = false;
   private enabled = process.env.PUBLISH_RUNNER_ENABLED !== "false";
   /** Why the runner stopped by itself (empty balance etc.); shown in the UI until a person resumes it. */
@@ -227,27 +232,35 @@ export class LinkRunner {
     }
     this.timer = setInterval(() => void this.tick(), 3000);
     if (this.enabled || this.bypassJobIds.size > 0) void this.tick();
+    else void this.keepGoogleAlive(true);
     // 仅当 Ego 桥接已在运行且调度器未暂停时才做启动清理，绝不在冷启动/暂停时强行拉起 Ego Lite
     if (this.enabled && browserManager.supportsSpaceManagement && browserManager.isBridgeRunning?.() && process.env.PUBLISH_EGO_AUTO_CLEANUP !== "false") {
       setTimeout(() => void this.sweepZombieSpaces("startup"), 2500).unref();
     }
   }
 
-  /** 查找当前活跃会话关联的任务信息，供窗口管理面板展示归属 */
-  findJobForSpace(sessionId: string | null, spaceId: number): { jobId: string; sourceHost: string; jobKind: string; waiting: boolean } | null {
-    for (const [jobId, entry] of this.sessions.entries()) {
-      const matchSession = Boolean(sessionId && entry.session.sessionId === sessionId);
-      const matchSpace = typeof entry.session.spaceId === "number" && entry.session.spaceId === spaceId;
-      if (!matchSession && !matchSpace) continue;
-      const job = this.store?.getJob(jobId);
-      return {
-        jobId,
-        sourceHost: job?.sourceHost ?? "",
-        jobKind: job?.kind ?? "publish",
-        waiting: this.waiting.has(jobId),
-      };
+  /** 空间号可能被复用。仅展示同时命中本次快照的会话与空间的任务，池内可有多个标签。 */
+  describeSpace(item: EgoSpaceInfo) {
+    const ids = new Set(item.kind === "pool" ? item.sessionIds ?? [] : item.sessionId ? [item.sessionId] : []);
+    const jobs: { id: string; sourceHost: string; kind: string }[] = [];
+    if (item.managed && (item.status === "active" || item.status === "waiting_human")) {
+      for (const [id, { session }] of this.sessions) {
+        if (!session.sessionId || !ids.has(session.sessionId) || session.spaceId !== item.spaceId) continue;
+        const job = this.store?.getJob(id);
+        if (job) jobs.push({ id, sourceHost: job.sourceHost, kind: job.kind });
+      }
     }
-    return null;
+    const job = jobs.length === 1 ? jobs[0] : null;
+    const task = job && item.kind === "task" ? job : null;
+    return {
+      ...item,
+      ...(task ? {
+        name: formatManagedSpaceName("task", task.sourceHost, item.name.match(/#([\w-]+)$/)?.[1]),
+        label: task.sourceHost,
+        purpose: `${task.kind === "explore" ? "探索" : task.kind === "article" ? "发文" : "发布"} · ${task.sourceHost}`,
+      } : {}),
+      jobs, jobId: job?.id ?? null, jobSourceHost: job?.sourceHost ?? null, jobKind: job?.kind ?? null,
+    };
   }
 
   /** 扫描并自动回收不在当前活跃托管表中的 Ego 僵尸窗口（仅当 Ego 桥接已连接时执行，绝不冷拉起 Ego） */
@@ -523,23 +536,22 @@ export class LinkRunner {
    * The person finished the Google login in the manual window. Resume only when a Google session is really there,
    * and give back the jobs that were stopped for lack of it.
    */
-  async afterGoogleLogin(loggedIn: boolean) {
-    if (!loggedIn) {
-      if (this.pausedKind === "google") this.pausedReason = "没有检测到 Google 登录。请再点「登录 Google」，在窗口里完整登录后再点「我已登录，继续执行」。";
-      return { resumed: false, requeued: 0 };
-    }
-    // Cookies on disk are necessary but not proof: load a page that needs the login before letting jobs depend on it.
-    const verified = await browserManager.checkGoogleSession().catch(() => "signed_out" as const);
-    if (verified !== "ok") {
-      if (this.pausedKind === "google") this.pausedReason = "已写入登录信息，但 Google 没有认可这次登录（打开账号页仍要求登录）。请再点「登录 Google」，确认看到自己的头像后再点「我已登录，继续执行」。";
-      return { resumed: false, requeued: 0, loggedIn: false };
+  async afterGoogleLogin(state: GoogleSessionState) {
+    this.lastGoogleCheck = Date.now();
+    if (state !== "ok") {
+      const reason = state === "signed_out"
+        ? "Google 账号页仍要求登录。请在专用浏览器完成登录，再点确认。"
+        : "暂时无法确认 Google 登录状态。请检查网络、浏览器和账号验证，再点「恢复全部项目」重试。";
+      if (this.pausedKind === "google") this.pausedReason = reason;
+      else if (this.enabled) this.pause("google", reason);
+      return { googleSession: state, loggedIn: false, resumed: false, requeued: 0 };
     }
     const requeued = this.store?.requeueGoogleSignedOutJobs() ?? 0;
     if (this.pausedKind === "google") {
       this.pauses.delete("google");
       this.resumeIfReady();
     }
-    return { resumed: this.enabled, requeued };
+    return { googleSession: state, loggedIn: true, resumed: this.enabled, requeued };
   }
 
   cancel(jobId: string) {
@@ -891,7 +903,7 @@ export class LinkRunner {
       if (this.pausedKind || this.bypassJobIds.size === 0) return;
     } else {
       await this.keepGoogleAlive();
-      if (!this.enabled || this.shuttingDown) return;
+      if (!this.enabled || this.shuttingDown || browserManager.status().manualLogin) return;
       // 每日自动发滚动补给（每 45 秒检查一次：仅在未暂停且未达每日上限时补入一小批无人值守任务）
       if (Date.now() - this.lastAutoEnqueue > 45_000) {
         this.lastAutoEnqueue = Date.now();
@@ -1140,12 +1152,32 @@ export class LinkRunner {
    * While nothing is running, open a login-only page now and then. It keeps the session fresh and notices an expired
    * login before a job runs into it, so the queue pauses with a clear message instead of failing job by job.
    */
-  private async keepGoogleAlive() {
+  private async keepGoogleAlive(startup = false) {
+    if (this.googleCheck) return this.googleCheck;
+    this.googleCheck = this.probeIdleGoogle(startup).finally(() => { this.googleCheck = null; });
+    return this.googleCheck;
+  }
+
+  private async probeIdleGoogle(startup: boolean) {
+    const browser = browserManager.status();
     const everyMs = Number(process.env.PUBLISH_GOOGLE_CHECK_MINUTES ?? 30) * 60_000;
-    if (this.active.size || Date.now() - this.lastGoogleCheck < everyMs || browserManager.status().googleSession !== "ok") return;
-    this.lastGoogleCheck = Date.now();
-    const state = await browserManager.checkGoogleSession().catch(() => "ok" as const);
-    if (state === "signed_out") this.pause("google", "Google 登录已失效（保活检查时被要求重新登录）。请点「登录 Google」重新登录，之后任务会自动继续。");
+    const interval = browser.googleSession === "unknown" ? Math.min(60_000, everyMs) : everyMs;
+    // 手动暂停的冷启动也只读检查一次，既不恢复队列，也不启动未打开的浏览器。
+    const idleStartup = startup && !this.pausedKind && !this.bypassJobIds.size && browser.googleSession === "unknown";
+    if (this.active.size || (!this.enabled && !idleStartup) || browser.manualLogin || Date.now() - this.lastGoogleCheck < interval) return;
+    // 冷启动只检查已经打开的 Ego。其他平台在桥接就绪后检查。
+    if (!browser.launched && browser.googleSession !== "ok") {
+      if (browser.driver !== "ego" || process.platform !== "darwin" || process.env.NODE_TEST_CONTEXT ||
+          Date.now() < this.nextEgoProcessCheck || !process.getuid) return;
+      this.nextEgoProcessCheck = Date.now() + 60_000;
+      const open = await new Promise<boolean>(resolve =>
+        execFile("/usr/bin/pgrep", ["-u", String(process.getuid!()), "-ix", "ego lite"], { timeout: 1500 }, err => resolve(!err)));
+      if (!open || (!this.enabled && !idleStartup) || this.pausedKind || this.shuttingDown || this.active.size || browserManager.status().manualLogin) return;
+    }
+    if (this.enabled) this.lastGoogleCheck = Date.now();
+    const state = await browserManager.checkGoogleSession().catch(() => "unknown" as const);
+    if (this.shuttingDown || !this.enabled || browserManager.status().manualLogin) return;
+    if (state === "signed_out") this.pause("google", "Google 账号页要求登录。请点「登录 Google」完成登录，再回到工作台确认。");
   }
 
   private async verifyDue(store: LinkStore) {

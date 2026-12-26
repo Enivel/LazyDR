@@ -69,7 +69,7 @@ const server = createServer((req, res) => {
     return send(res, 303, "", { Location: "/" });
   }
   if (readOnly && (path === "/skill.md" || path === "/setup.md")) {
-    return send(res, 200, method === "HEAD" ? "" : buildLocalSkill(serverOrigin), {
+    return send(res, 200, method === "HEAD" ? "" : buildLocalSkill(serverOrigin, apiPort), {
       "Content-Type": "text/markdown; charset=utf-8",
     });
   }
@@ -78,7 +78,10 @@ const server = createServer((req, res) => {
   }
   if (readOnly && path === "/api/auth/me") {
     // A local role, not an authenticated cloud identity or an account.
-    return send(res, 200, { mode: "local", role: "admin", isAdmin: true, authenticated: false, tenant: null });
+    return send(res, 200, {
+      mode: "local", role: "admin", isAdmin: true, authenticated: false, tenant: null,
+      ...(process.env.LAZYDR_LOCAL_INSTANCE ? { localInstance: process.env.LAZYDR_LOCAL_INSTANCE, agentPort: apiPort } : {}),
+    });
   }
   if (path.startsWith("/api/auth/") || path.startsWith("/api/bridge/")) {
     return send(res, 404, { error: "此功能仅适用于云端工作台" });

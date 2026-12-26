@@ -1,4 +1,5 @@
 import "./env.js";
+import { gatewayFetch } from "./gateway-fetch.js";
 import { createOpenAI } from "@ai-sdk/openai";
 
 /** 读取兼容 OpenAI 协议的 DeepSeek / 百炼配置（去掉末尾斜杠以防拼接双斜杠） */
@@ -23,6 +24,7 @@ export function createDeepSeekModel(model: string) {
   const deepseek = createOpenAI({
     apiKey: deepseekConfig.apiKey,
     baseURL: deepseekConfig.baseURL,
+    fetch: gatewayFetch,
   });
 
   return deepseek(model);
@@ -47,7 +49,7 @@ export async function createDeepSeekJsonCompletion({
       ? { thinking: { type: "disabled" } }
       : { enable_thinking: false };
 
-  const response = await fetch(`${deepseekConfig.baseURL}/chat/completions`, {
+  const response = await gatewayFetch(`${deepseekConfig.baseURL}/chat/completions`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

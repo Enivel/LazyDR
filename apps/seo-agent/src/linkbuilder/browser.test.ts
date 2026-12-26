@@ -106,38 +106,44 @@ document.getElementById('ed').addEventListener('load', () => {
   await ctx.close();
 });
 
-test("a login made in the manual Chrome window is still there when the automated browser opens the same profile", async () => {
+test("an isolated profile keeps a synthetic local marker between the manual and automated windows", async () => {
   const { spawn } = await import("node:child_process");
-  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
   const { manualChromeArgs } = await import("./browser.js");
   const dir = mkdtempSync(join(tmpdir(), "lb-profile-"));
-  const port = 9340 + Math.floor(Math.random() * 50);
-  const expires = Math.floor(Date.now() / 1000) + 86400 * 30;
+  const fixture = async (context: BrowserContext) => {
+    await context.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<p>fixture</p>" }));
+    const tab = await context.newPage();
+    await tab.goto("https://profile.test/");
+    return tab;
+  };
+  const manual = spawn(chromeExecutable(), manualChromeArgs(dir, "about:blank", ["--headless=new", "--remote-debugging-port=0"]), { stdio: "ignore" });
   try {
-    // 1) the manual window: a plain Chrome process (no Playwright), made scriptable only so the test can set a cookie.
-    const manual = spawn(chromeExecutable(), manualChromeArgs(dir, "about:blank", ["--headless=new", `--remote-debugging-port=${port}`]), { stdio: "ignore" });
     let attached: import("playwright-core").Browser | null = null;
     for (let i = 0; i < 40 && !attached; i++) {
-      attached = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null);
+      try {
+        const port = Number(readFileSync(join(dir, "DevToolsActivePort"), "utf8").split("\n")[0]);
+        if (port > 0) attached = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+      } catch { /* The fixture browser is still starting. */ }
       if (!attached) await new Promise((r) => setTimeout(r, 250));
     }
     assert.ok(attached, "manual Chrome did not start");
-    await attached!.contexts()[0].addCookies([{ name: "SID", value: "logged-in", domain: ".example.com", path: "/", secure: true, expires }]);
-    // 2) the manual window ends. Quit gracefully so only the keychain mode differs between the two sides:
-    //    headless Chrome can drop recent cookies on SIGTERM, which a visible window (the real case) does not.
+    const page = await fixture(attached.contexts()[0]);
+    await page.evaluate(() => localStorage.setItem("profile-marker", "retained"));
     const exited = new Promise((resolve) => manual.on("exit", resolve));
-    const page = await attached!.contexts()[0].newPage();
     await (await attached!.contexts()[0].newCDPSession(page)).send("Browser.close").catch(() => undefined);
     await exited;
     await attached!.close().catch(() => undefined);
     // 3) the automated browser opens the same profile the way the app does
     const context = await chromium.launchPersistentContext(dir, { executablePath: chromeExecutable(), headless: true, args: manualChromeArgs(dir, "about:blank").slice(1, -1).filter((a) => !a.startsWith("--user-data-dir")), ignoreDefaultArgs: ["--enable-automation"] });
-    const names = (await context.cookies("https://example.com")).map((cookie) => cookie.name);
-    await context.close();
-    assert.deepEqual(names, ["SID"], "the login cookie survived the switch from manual to automated browser");
+    try {
+      const tab = await fixture(context);
+      assert.equal(await tab.evaluate(() => localStorage.getItem("profile-marker")), "retained");
+    } finally { await context.close(); }
   } finally {
+    if (manual.exitCode === null) manual.kill();
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -158,42 +164,49 @@ test("a Google page that asks for an e-mail address is reported as 'not signed i
   await ctx.close();
 });
 
-test("a Google session is detected from the profile's cookies without starting a browser", async () => {
-  const { mkdtempSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
+test("Google session probes require a stable, visible account signal on the right origin", async () => {
   const { browserManager } = await import("./browser.js");
-  const expires = Math.floor(Date.now() / 1000) + 86400 * 30;
-  const profile = mkdtempSync(join(tmpdir(), "lb-gsess-"));
-  const withCookies = async (cookies: Array<{ name: string; domain: string }>) => {
-    const context = await chromium.launchPersistentContext(profile, { executablePath: chromeExecutable(), headless: true, args: ["--use-mock-keychain", "--password-store=basic"] });
-    await context.addCookies(cookies.map((cookie) => ({ ...cookie, value: "x", path: "/", secure: true, expires })));
-    await context.close();
-  };
-  try {
-    assert.equal(await browserManager.hasGoogleSession(profile), false, "empty profile");
-    await withCookies([{ name: "NID", domain: ".google.com" }, { name: "SID", domain: ".example.com" }]);
-    assert.equal(await browserManager.hasGoogleSession(profile), false, "tracking cookies and look-alikes are not a sign-in");
-    await withCookies([{ name: "__Secure-1PSID", domain: ".google.com" }]);
-    assert.equal(await browserManager.hasGoogleSession(profile), true, "a Google session cookie counts");
-  } finally {
-    rmSync(profile, { recursive: true, force: true });
+  const { probeGoogleSession } = await import("./ego-session-guards.mjs");
+  const account = '<a href="/personal-info">Profile</a><a href="/security">Security</a>';
+  const email = '<input id="identifierId" type="email"><button>Next</button>';
+  for (const [url, html, expected] of [
+    ["https://myaccount.google.com/", account, "ok"],
+    ["https://myaccount.google.com/u/0/", '<a href="/u/0/personal-info">Profile</a><a href="/u/0/data-and-privacy">Privacy</a>', "ok"],
+    ["https://myaccount.google.com/intro", account, "unknown"],
+    ["https://myaccount.google.com/", '<a href="https://outside.example/personal-info">Info</a><a href="/security">Security</a>', "unknown"],
+    ["https://myaccount.google.com/", account + '<a href="https://accounts.google.com/v3/signin/identifier">Sign in</a>', "unknown"],
+    ["https://myaccount.google.com/", '<a href="https://accounts.google.com/LogoutHelp">Help</a>', "unknown"],
+    ["https://myaccount.google.com/", '<div style="opacity:0">' + account + '</div>', "unknown"],
+    ["https://myaccount.google.com/", '<a href="https://accounts.google.com/SignOutOptions">Account</a>', "ok"],
+    ["https://myaccount.google.com/", "<h1>Public sign-in page</h1>", "unknown"],
+    ["https://myaccount.google.com/", '<div hidden>' + account + '</div>', "unknown"],
+    ["https://myaccount.google.com.example.test/", account, "unknown"],
+    ["https://accounts.google.com/v3/signin/identifier", email, "signed_out"],
+    ["https://accounts.google.com/v3/signin/identifier", email + '<input type="password">', "unknown"],
+    ["https://accounts.google.com/signin/identifier/challenge", email, "unknown"],
+    ["https://accounts.google.com/v3/signin/identifier", "<p>Loading</p>", "unknown"],
+    ["https://accounts.google.com/v3/signin/challenge/pwd", email, "unknown"],
+    ["https://accounts.google.com/AccountChooser", email, "unknown"],
+  ] as const) {
+    const ctx = await browser.newContext();
+    try {
+      await ctx.route("**/*", route => route.fulfill({ contentType: "text/html", body: html }));
+      const page = await ctx.newPage();
+      const state = await probeGoogleSession({
+        goto: () => page.goto(url), waitForTimeout: async () => {}, evaluate: script => page.evaluate(script),
+      });
+      assert.equal(state, expected, url);
+    } finally { await ctx.close(); }
   }
-});
-
-test("the Google session check tells a signed-in browser from a signed-out one by where the account page ends up", async () => {
-  const { browserManager } = await import("./browser.js");
-  const signedIn = await browser.newContext();
-  await signedIn.route("https://myaccount.google.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<h1>Google Account</h1>" }));
-  assert.equal(await browserManager.checkGoogleSession(signedIn), "ok");
-  await signedIn.close();
-
-  const signedOut = await browser.newContext();
-  // a signed-out visitor is sent to the sign-in page (done with a script redirect: Playwright does not follow a fulfilled 302)
-  await signedOut.route("https://myaccount.google.com/**", (route) => route.fulfill({ contentType: "text/html", body: `<script>location.replace("https://accounts.google.com/v3/signin/identifier")</script>` }));
-  await signedOut.route("https://accounts.google.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<p>Email or phone</p>" }));
-  assert.equal(await browserManager.checkGoogleSession(signedOut), "signed_out");
-  await signedOut.close();
+  const offline = await browser.newContext();
+  await offline.route("**/*", route => route.abort());
+  assert.equal(await browserManager.checkGoogleSession(offline), "unknown");
+  assert.equal(offline.pages().length, 0);
+  await offline.close();
+  assert.equal(await probeGoogleSession({ goto: async () => ({ status: 302 }), waitForTimeout: async () => {}, evaluate: async () => "ok" }), "unknown");
+  const changing = ["ok", "signed_out"];
+  assert.equal(await probeGoogleSession({ goto: async () => null, waitForTimeout: async () => {}, evaluate: async () => changing.shift() }), "unknown");
+  assert.equal(await probeGoogleSession({ goto: async () => ({ status: 503 }), waitForTimeout: async () => {}, evaluate: async () => "ok" }), "unknown");
 });
 
 test("snapshot detects captcha widgets & shadow DOM controls, and select works on custom dropdowns", async () => {

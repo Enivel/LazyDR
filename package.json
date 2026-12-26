@@ -13,7 +13,10 @@
     "typecheck": "pnpm --filter @seo-tools/seo-agent typecheck && pnpm --filter @seo-tools/web typecheck && pnpm --filter @seo-tools/mcp typecheck",
     "lint": "pnpm --filter @seo-tools/web lint",
     "services": "node scripts/services.mjs",
-    "test": "pnpm --filter @seo-tools/seo-agent test && pnpm --filter @seo-tools/web test"
+    "doctor": "node scripts/doctor.mjs",
+    "skill:install": "node scripts/install-skill.mjs",
+    "mcp:config": "node scripts/mcp-config.mjs",
+    "test": "node --test scripts/*.test.mjs && pnpm --filter @seo-tools/seo-agent test && pnpm --filter @seo-tools/web test && pnpm --filter @seo-tools/mcp test"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

@@ -20,7 +20,10 @@ test("copying a local create prompt keeps port, uses the guarded HTTP API, and d
   assert.match(prompt, /GET http:\/\/127\.0\.0\.1:31297\/api\/auth\/me/);
   assert.match(prompt, /POST http:\/\/127\.0\.0\.1:31297\/api\/publish\/projects/);
   assert.match(prompt, /mode=local、role=admin/);
-  assert.match(prompt, /不调用任何已安装的 MCP/);
+  assert.match(prompt, /已核实来自本仓库、端口匹配的本机 seo-tools stdio MCP/);
+  assert.match(prompt, /不调用远程或未核实的 MCP/);
+  assert.match(prompt, /不跟随重定向/);
+  assert.ok(prompt.indexOf("/api/auth/me") < prompt.indexOf("/skill.md"));
   assert.match(prompt, /name 和 landingPageUrl/);
   assert.match(prompt, /写入结果不明时先重新查询/);
   assert.match(prompt, /只保存项目资料/);
@@ -77,4 +80,10 @@ test("mismatching origins, missing modes and credentials do not produce a prompt
   assert.ok(resolveProjectPromptEnvironment({ serverOrigin: cloud.serverOrigin, mcpUrl: cloud.mcpUrl }, cloudOptions));
   assert.equal(resolveProjectPromptEnvironment({ serverOrigin: cloud.serverOrigin, mcpUrl: cloud.mcpUrl },
     { ...cloudOptions, currentOrigin: "https://some-other-host.example" }), null);
+});
+
+test("本机提示词拒绝省略端口和受保护端口", () => {
+  for (const serverOrigin of ["http://localhost", "http://127.0.0.1:443"]) {
+    assert.equal(resolveProjectPromptEnvironment({ mode: "local", serverOrigin }, { ...localOptions, currentOrigin: serverOrigin }), null);
+  }
 });

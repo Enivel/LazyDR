@@ -35,3 +35,10 @@ export interface SubmissionContext {
   url: string;
 }
 export declare function submissionContextScript(action?: { ref?: string; key?: string }): string;
+
+export type GoogleSessionState = "ok" | "signed_out" | "unknown";
+export declare function probeGoogleSession(page: {
+  goto(url: string, options: { waitUntil: "domcontentloaded"; timeout: number }): Promise<unknown>;
+  waitForTimeout(ms: number): Promise<void>;
+  evaluate(script: string): Promise<unknown>;
+}): Promise<GoogleSessionState>;

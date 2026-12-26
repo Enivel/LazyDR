@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { cloudSync, CloudSyncClient, type CloudPullDelta } from "./cloud-sync.js";
+import { localBinding } from "./device-binding.js";
 import { CommunityData } from "./cloud-privacy.js";
 import { recipeSlotText, slotValues, type RecipeStep } from "./replay.js";
 import { setup } from "./test-helpers.js";
@@ -324,8 +325,8 @@ test("公共回放样例保留篇幅和链接写法，二次导出稳定，不�
 function automaticFixture(t: TestContext) {
   const setup = fixture(t, false);
   const dir = mkdtempSync(join(tmpdir(), "auto-community-"));
-  const newClient = () => {
-    const client = new CloudSyncClient(new Vault(join(dir, "key")));
+  const newClient = (binding?: typeof localBinding) => {
+    const client = new CloudSyncClient(new Vault(join(dir, "key")), binding);
     client.bind(setup.store);
     return client;
   };
@@ -437,4 +438,101 @@ test("首次启动可预先关闭，环境变量不完整时不会向官方发�
   assert.equal(admin.status().credentialSource, "environment");
   assert.deepEqual(calls.map((c) => c.url.origin + c.url.pathname), ["https://hub.example.org/v1/sync/pull"]);
   assert.equal(store.getMeta("cloud_installation_token"), null);
+});
+
+test("迁移与无标记旧库独立换发设备和安装凭据，关闭时不登记，不改队列、同步游标及本地选择", async (t) => {
+  const { store, calls, newClient } = automaticFixture(t);
+  const first = newClient(() => "first");
+  await first.pull(store);
+  const oldId = first.deviceId;
+  assert.ok(oldId);
+  first.setEnabled(store, false);
+  store.setMeta("runner_enabled", "0");
+  store.setMeta("cloud_sync_since", "2026-01-01");
+  store.setMeta("runner_bypass_job_ids", '["job-fixture"]');
+  const moved = newClient(() => "second");
+  assert.ok(moved.deviceId && moved.deviceId !== oldId);
+  assert.equal(moved.status().deviceChanged, true);
+  assert.equal(moved.status().enabled, false);
+  assert.equal(store.getMeta("cloud_installation_token"), null);
+  assert.equal(store.getMeta("cloud_installation_status"), null);
+  assert.equal(store.getMeta("cloud_sync_since"), "2026-01-01");
+  assert.equal(store.getMeta("runner_enabled"), "0");
+  assert.equal(store.getMeta("runner_bypass_job_ids"), '["job-fixture"]');
+  assert.equal((await moved.pull(store)).skipped, true);
+  assert.equal(calls.length, 2);
+  moved.setEnabled(store, true);
+  await setImmediate();
+  assert.equal(calls[2].url.pathname, "/v1/sync/register");
+  assert.equal(calls[2].headers.get("x-client-device"), moved.deviceId);
+  assert.ok(calls[2].headers.get("authorization") !== calls[0].headers.get("authorization"));
+  const restarted = newClient(() => "second");
+  assert.equal(restarted.deviceId, moved.deviceId);
+  assert.equal(restarted.status().deviceChanged, false);
+  await restarted.pull(store);
+  assert.equal(calls.length, 5);
+  store.setMeta("cloud_device_binding", "");
+  const legacy = newClient(() => "second");
+  assert.notEqual(legacy.deviceId, moved.deviceId);
+  assert.equal(store.getMeta("cloud_installation_token"), null);
+  assert.equal(newClient(() => "second").deviceId, legacy.deviceId);
+});
+
+test("换机不覆盖不可解密、已吊销的凭据；标记异常仅阻止共享，本机可继续工作", async (t) => {
+  const { store, calls, newClient } = automaticFixture(t);
+  await newClient(() => "initial").pull(store);
+  const prior = store.getMeta("cloud_node_id");
+  const unavailable = newClient(() => { throw new Error("fixture-local-detail"); });
+  assert.equal(unavailable.status().deviceId, null);
+  assert.equal(unavailable.canPull, false);
+  assert.doesNotMatch(JSON.stringify(unavailable.status()), /fixture-local-detail/);
+  assert.match(unavailable.anonymizeMonitorTarget(store, host), /^mon:/);
+  await assert.rejects(unavailable.setCommunityToken(store, "hubc_" + "a".repeat(38)), /标记/);
+  for (const status of ["active", "revoked"]) {
+    store.setMeta("cloud_installation_token", "broken");
+    store.setMeta("cloud_installation_status", status);
+    const moved = newClient(() => "new");
+    assert.equal(moved.canPull, false);
+    assert.equal((await moved.pull(store)).skipped, true);
+    assert.equal(store.getMeta("cloud_node_id"), prior);
+    assert.equal(store.getMeta("cloud_installation_token"), "broken");
+    assert.equal(store.getMeta("cloud_installation_status"), status);
+  }
+  assert.equal(calls.length, 2);
+});
+
+test("管理端固定 ID 随库迁移必须更换，重启不能跳过冲突保护", async (t) => {
+  const { store, calls } = fixture(t, true);
+  const client = (device: string) => {
+    const c = new CloudSyncClient(undefined, () => device);
+    c.bind(store);
+    return c;
+  };
+  process.env.SEO_CLOUD_DEVICE_ID = "fixture-a";
+  const source = client("initial");
+  assert.equal(source.deviceId, "fixture-a");
+  await source.pull(store);
+  for (let i = 0; i < 2; i++) {
+    const copy = client("copy");
+    assert.equal(copy.configured, false);
+    assert.match(copy.status().lastError!, /SEO_CLOUD_DEVICE_ID/);
+    await copy.pull(store);
+  }
+  assert.equal(calls.length, 1);
+  process.env.SEO_CLOUD_DEVICE_ID = "fixture-b";
+  const fixed = client("copy");
+  assert.equal(fixed.deviceId, "fixture-b");
+  await fixed.pull(store);
+  assert.equal(calls[1].headers.get("x-client-device"), "fixture-b");
+});
+
+test("本地标记按库独立、重启稳定、损坏不会覆盖", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "device-fixture-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const a = localBinding(dir, "first");
+  const [file] = readdirSync(dir);
+  assert.equal(a, localBinding(dir, "first"));
+  assert.notEqual(a, localBinding(dir, "second"));
+  writeFileSync(join(dir, file), "broken");
+  assert.throws(() => localBinding(dir, "first"), /标记无效/);
 });

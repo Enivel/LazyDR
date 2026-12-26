@@ -17,7 +17,8 @@ if (testing) {
   for (const key of ["SEO_CLOUD_TOKEN", "SEO_CLOUD_URL", "SEO_AGENT_DB_PATH", "PUBLISH_BROWSER_PROFILE",
     "PUBLISH_ACCOUNT_EMAIL", "PUBLISH_GOOGLE_EMAIL", "PUBLISH_ACCOUNT_NAME"]) delete process.env[key];
   process.once("exit", () => rmSync(appRoot, { recursive: true, force: true }));
-} else {
+} else if (!process.env.LAZYDR_LOCAL_INSTANCE) {
+  // services.mjs 已按相同次序加载配置，并合并了代理例外及实际端口。
   dotenv.config({ path: resolve(appRoot, ".env") });
   dotenv.config({ path: resolve(appRoot, ".env.local"), override: true });
 }

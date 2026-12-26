@@ -17,6 +17,7 @@ function connectionState(data?: Connection) {
   if (!data) return "读取设置中";
   if (!data.enabled) return "仅用本地库";
   if (data.revoked) return "权限已撤销";
+  if (data.deviceError) return "设备待确认";
   if (data.credentialError) return "凭据异常";
   if (data.pulling) return data.configured ? "同步中" : "正在连接";
   if (data.lastError) return "同步异常";
@@ -28,6 +29,7 @@ function connectionState(data?: Connection) {
 function syncSummary(data: Connection) {
   if (!data.enabled) return "关闭不会撤回已分享的内容，也不会删除本地数据。";
   if (data.revoked) return "本机公共库权限已被撤销，请联系管理员。本地任务仍可运行。";
+  if (data.deviceError) return data.deviceError + "本地任务仍可运行。";
   if (data.credentialError) {
     return data.credentialSource === "environment" ? "预设连接信息不完整，请联系管理员。本地任务仍可运行。"
       : "无法读取本机保存的凭据，请检查原工作台的数据和密钥文件。";
@@ -112,6 +114,7 @@ export function CommunityLibrary({ ctrl }: { ctrl: RunnerController }) {
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="min-w-0 flex-1 basis-56 text-muted-foreground">
           {data && syncSummary(data)}
+          {data?.deviceChanged && !data.deviceError && <span className="ml-1">已为此数据库绑定独立设备身份。</span>}
           {enabled && env && !data?.credentialError && <span className="ml-1">使用预设连接。</span>}
         </div>
         {data?.enabled && !data.revoked && !data.credentialError && (

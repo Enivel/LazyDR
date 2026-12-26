@@ -99,12 +99,15 @@ function LocalSkillDialog({ onClose, onNotice }: ConnectDialogProps) {
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>本地 Skill 接入</DialogTitle>
-          <DialogDescription>仅在这台 Mac 上使用。无需登录、设备授权或密钥。</DialogDescription>
+          <DialogDescription>仅在这台电脑上使用。首次只读核对身份，无需登录或密钥。</DialogDescription>
         </DialogHeader>
         <ErrorNotice message={error} />
         <pre className="whitespace-pre-wrap break-all rounded-lg border bg-muted/40 p-3 text-xs leading-relaxed">
           {prompt || (error ? "尚未加载" : "正在加载接入指令…")}
         </pre>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          如需长期使用，可在本机仓库运行 <code>pnpm skill:install</code>，再让助手重新加载 Skill。已有自定义文件会保留。
+        </p>
         <DialogFooter>
           {serverOrigin && <a href="/skill.md" target="_blank" rel="noreferrer" className="self-center text-xs underline">查看 Skill 指南</a>}
           {!prompt && error && <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)}>重试</Button>}

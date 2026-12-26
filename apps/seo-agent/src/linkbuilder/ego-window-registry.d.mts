@@ -1,6 +1,6 @@
 export const SEO_SPACE_PREFIX: string;
 
-export type EgoSpaceKind = "task" | "profile" | "verify" | "login" | "probe" | "legacy" | "external";
+export type EgoSpaceKind = "task" | "pool" | "profile" | "verify" | "login" | "probe" | "legacy" | "external";
 export type EgoSpaceStatus = "active" | "waiting_human" | "zombie" | "pinned" | "external";
 
 export type RawEgoTaskSpace = {
@@ -18,6 +18,7 @@ export type RawEgoTaskSpace = {
 export type ActiveEgoSpaceRecord = {
   spaceId: number;
   sessionId?: string | null;
+  sessionIds?: string[];
   kind: Exclude<EgoSpaceKind, "legacy" | "external">;
   label?: string;
   purpose?: string | null;
@@ -42,6 +43,7 @@ export type EgoSpaceInfo = {
   profileName: string;
   recentTabTitles: string[];
   sessionId: string | null;
+  sessionIds?: string[];
   purpose: string | null;
   createdAt: number | null;
   ageMs: number | null;

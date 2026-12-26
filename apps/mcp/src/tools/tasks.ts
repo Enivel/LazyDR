@@ -21,11 +21,13 @@ export function registerTaskTools(server: McpServer) {
       name: z.string().max(160).optional().describe("批次名称（留空则自动生成）"),
       kind: z.enum(["publish", "explore"]).describe("任务类型：publish 发布外链，explore 探索站点"),
       projectIds: z.array(z.string().min(1)).max(100).default([]).describe("目标项目 ID 列表（publish 时通常传 1 个或多个项目 ID）"),
+      expectedLandingPageUrl: z.string().url().optional().describe("单项目发布时核对已知的项目官网，不一致则拒绝创建"),
       hosts: z.array(z.string().min(1)).max(20000).optional().describe("显式指定目标站点域名列表"),
       filter: siteFilterInputSchema.optional().describe("未指定 hosts 时用于自动选站的筛选条件"),
       limit: z.number().int().min(1).max(20000).optional().describe("使用 filter 自动选站时的最大站点数"),
       includeBlocked: z.boolean().default(false).describe("是否包含已标为无法发送/不支持的站点"),
       skipHuman: z.boolean().default(false).describe("是否开启无人值守模式（遇人工步骤直接跳过而不挂起）"),
+      runWhilePaused: z.boolean().optional().describe("是否在手动暂停时单独运行该批次。只排队请明确传 false，少量指定站点默认可能直接执行"),
       autoReplenish: z.boolean().optional().describe("按筛选条件创建发布任务时，遇明确失败是否按原类目配比自动补站（默认 true）"),
       targetUrl: z.string().url().optional().describe("可选：本次重点推广的内页/专题页 URL（留空默认推广项目主落地页，用于直接给内页做外链而无需新建项目）"),
       anchorTexts: z.array(z.string().trim().min(1).max(120)).max(12).optional().describe("可选：本次批次优先使用的锚文本列表（留空沿用项目默认锚文本）"),
@@ -49,11 +51,13 @@ export function registerTaskTools(server: McpServer) {
             name: input.name ?? "",
             kind: input.kind,
             projectIds: input.projectIds,
+            expectedLandingPageUrl: input.expectedLandingPageUrl,
             hosts: input.hosts,
             filter: input.filter,
             limit: input.limit,
             includeBlocked: input.includeBlocked,
             skipHuman: input.skipHuman,
+            runWhilePaused: input.runWhilePaused,
             ...(input.autoReplenish !== undefined ? { autoReplenish: input.autoReplenish } : {}),
             ...(campaignGoal ? { campaignGoal } : {}),
           },
@@ -67,12 +71,15 @@ export function registerTaskTools(server: McpServer) {
 
   server.tool(
     "list_batches",
-    "查看最近创建的任务批次列表及状态，支持按项目过滤。",
+    "查看最近的任务批次，或按批次 ID 查询状态、计数和任务 ID 列表。",
     {
       projectId: z.string().optional().describe("可选，仅查看指定项目的批次"),
+      batchId: z.string().min(1).optional().describe("只查单个批次，与 projectId 互斥"),
     },
-    async ({ projectId }) => {
+    async ({ projectId, batchId }) => {
       try {
+        if (batchId && projectId) throw new Error("单个批次详情不能同时按项目过滤");
+        if (batchId) return okResult(await apiRequest("GET", `/api/publish/batches/${encodeURIComponent(batchId)}`));
         const data = await apiRequest("GET", "/api/publish/batches", {
           query: { projectId },
         });
@@ -108,7 +115,8 @@ export function registerTaskTools(server: McpServer) {
       pageSize: z.number().int().min(1).max(100).default(25).describe("每页条数（1-100）"),
       sort: z.enum(["default", "recent"]).default("recent").describe("排序方式"),
       search: z.string().optional().describe("关键词搜索（域名、原因、链接等）"),
-      statuses: z.array(z.string()).optional().describe("状态多选，如 queued/running/posted/live/failed/needs_human/cancelled"),
+      jobIds: z.array(z.string().trim().min(1).max(128)).min(1).max(200).optional().describe("任务 ID 列表，最多 200 个，结果在 records 中"),
+      statuses: z.array(z.string()).optional().describe("状态多选，如 queued/running/submitted/live/failed/needs_human/cancelled"),
       kinds: z.array(z.string()).optional().describe("类型多选，如 publish/explore/article"),
       projectIds: z.array(z.string()).optional().describe("项目 ID 多选"),
       batchId: z.string().optional().describe("批次 ID"),
@@ -126,6 +134,7 @@ export function registerTaskTools(server: McpServer) {
             pageSize: input.pageSize,
             sort: input.sort,
             search: input.search,
+            jobId: input.jobIds,
             status: input.statuses,
             kind: input.kinds,
             projectId: input.projectIds,
@@ -181,16 +190,17 @@ export function registerTaskTools(server: McpServer) {
           "human_abandon",
         ])
         .describe("操作类型"),
+      skipHuman: z.boolean().optional().describe("仅重试时生效，true 表示跳过需要人工的步骤"),
       resultUrl: z.string().url().optional().describe("仅 mark_live 时可选：人工确认的外链上线 URL"),
       since: z.string().min(1).optional().describe("人工接管时传入任务详情的 content.human.since，避免操作到新一轮验证。原页面已失效时需明确选择 human_requeue 重新排队。"),
     },
-    async ({ jobId, action, resultUrl, since }) => {
+    async ({ jobId, action, resultUrl, since, skipHuman }) => {
       try {
         const id = encodeURIComponent(jobId);
         let data: unknown;
         switch (action) {
           case "retry":
-            data = await apiRequest("POST", `/api/publish/jobs/${id}/retry`);
+            data = await apiRequest("POST", `/api/publish/jobs/${id}/retry`, { body: { skipHuman } });
             break;
           case "cancel":
             data = await apiRequest("POST", `/api/publish/jobs/${id}/cancel`);

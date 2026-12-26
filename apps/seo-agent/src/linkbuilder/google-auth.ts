@@ -46,11 +46,11 @@ async function googleStep(page: Page, email: string): Promise<GoogleAuthResult |
   if (BLOCKING_TEXT.test(text)) return { status: "needs_human", reason: `Google 要求额外验证：${text.match(BLOCKING_TEXT)?.[0]}。请点击“登录 Google”在专用浏览器中完成一次。` };
   if (await visible(page, "input[type=password]")) return { status: "needs_human", reason: "Google 要求重新输入密码。请点击“登录 Google”在专用浏览器中登录一次。" };
   if (SIGNED_OUT_URL.test(page.url()) || SIGNED_OUT_TEXT.test(text) || await visible(page, "input#identifierId, input[name=identifier], input[name=Email]")) {
-    return { status: "needs_human", signedOut: true, reason: `专用浏览器没有登录 Google（页面在要求输入邮箱）。请点击顶部“登录 Google”，用 ${email || "自己的账号"} 登录一次后再重试。` };
+    return { status: "needs_human", signedOut: true, reason: "专用浏览器没有登录 Google（账号页要求输入邮箱）。请在专用浏览器中登录后再确认。" };
   }
   const account = page.locator(`[data-identifier="${email}" i], [data-email="${email}" i]`).first();
   if (email && await account.isVisible({ timeout: 500 }).catch(() => false)) { await account.click(); return "acted"; }
-  if (await visible(page, "input[type=email]")) return { status: "needs_human", reason: `专用浏览器尚未登录 ${email}。请点击“登录 Google”完成一次登录。` };
+  if (await visible(page, "input[type=email]")) return { status: "needs_human", reason: "Google 要求确认登录账号。请在专用浏览器中完成登录后重试。" };
   if (/choose an account|选择账号|选择帐号/i.test(text)) {
     const byText = page.getByText(email, { exact: false }).first();
     if (email && await byText.isVisible({ timeout: 500 }).catch(() => false)) { await byText.click(); return "acted"; }
@@ -60,7 +60,9 @@ async function googleStep(page: Page, email: string): Promise<GoogleAuthResult |
       await signedAccounts.first().click();
       return "acted";
     }
-    return { status: "needs_human", reason: email ? `Google 账号列表中没有 ${email}` : "请在本机选择 Google 账号或设置 PUBLISH_ACCOUNT_EMAIL" };
+    return { status: "needs_human", reason: email
+      ? "Google 账号列表中没有指定账号。请检查 PUBLISH_ACCOUNT_EMAIL 或在专用浏览器登录对应账号。"
+      : "Google 无法自动确定登录账号。请在专用浏览器确认账号，或设置 PUBLISH_ACCOUNT_EMAIL 后重试。" };
   }
   if (SENSITIVE_SCOPE.test(text) && /(wants|would like) (access|to access)|想要访问|请求访问/i.test(text)) {
     const cancel = page.getByRole("button", { name: /^(cancel|deny|取消|拒绝)$/i }).first();
@@ -102,7 +104,7 @@ export async function googleSignIn(session: BrowserSession, email: string, click
         continue;
       }
       if (step !== "waiting") return leavePopup(step);
-      if (++idle > 10) return leavePopup({ status: "failed", reason: `Google 页面停留在未识别状态：${googlePage.url().slice(0, 120)}` });
+      if (++idle > 10) return leavePopup({ status: "failed", reason: "未能识别 Google 授权页面，请在专用浏览器检查账号状态。" });
       await googlePage.waitForTimeout(1000).catch(() => undefined);
       continue;
     }
@@ -120,5 +122,5 @@ export async function googleSignIn(session: BrowserSession, email: string, click
   if (!sawGoogle) return leavePopup({ status: "failed", reason: "等待 Google 登录窗口超时" });
   if (session.pages.has(homeId)) await session.switchTo(homeId);
   await session.settle(2500);
-  return { status: "ok", detail: `已通过 Google 账号 ${email} 授权，执行了 ${actions} 个步骤` };
+  return { status: "ok", detail: `已完成 Google 授权，执行了 ${actions} 个步骤` };
 }

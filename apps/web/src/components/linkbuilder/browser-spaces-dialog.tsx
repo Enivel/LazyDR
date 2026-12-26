@@ -11,6 +11,7 @@ import { ErrorNotice, useResource } from "./common";
 
 const KIND_LABELS: Record<BrowserSpaceItem["kind"], string> = {
   task: "任务",
+  pool: "并发池",
   profile: "抓取",
   verify: "核验",
   login: "登录",
@@ -236,15 +237,16 @@ export function BrowserSpacesDialog({
                     <div className="truncate" title={item.recentTabTitles.join(" | ")}>
                       {item.recentTabTitles[0] || "—"}
                     </div>
-                    {item.jobId && (
+                    {(item.jobs ?? (item.jobId ? [{ id: item.jobId, sourceHost: item.jobSourceHost }] : [])).map(job => (
                       <button
                         type="button"
-                        onClick={() => onOpenJob?.(item.jobId!)}
-                        className="mt-0.5 text-[11px] text-primary hover:underline"
+                        key={job.id}
+                        onClick={() => onOpenJob?.(job.id)}
+                        className="mt-0.5 block max-w-full truncate text-[11px] text-primary hover:underline"
                       >
-                        关联任务：{item.jobSourceHost || item.jobId.slice(0, 8)}
+                        关联任务：{job.sourceHost || job.id.slice(0, 8)}
                       </button>
-                    )}
+                    ))}
                   </TableCell>
                   <TableCell className="text-right">
                     {item.managed && item.canClose ? (

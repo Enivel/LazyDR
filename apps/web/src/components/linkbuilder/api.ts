@@ -267,7 +267,10 @@ export type SiteMinerStatus = {
   recentPromoted: Array<{ host: string; seedCount: number; authorityScore: number | null; entryUrl: string }>;
 };
 export type Health = {
+  dataForSeo?: { state: string; message: string };
   cloud?: {
+    deviceChanged?: boolean;
+    deviceError?: string | null;
     enabled: boolean;
     configured: boolean;
     credentialSource: "automatic" | "environment" | "local" | null;
@@ -319,7 +322,7 @@ export type Health = {
 export type BrowserSpaceItem = {
   spaceId: number;
   name: string;
-  kind: "task" | "profile" | "verify" | "login" | "probe" | "legacy" | "external";
+  kind: "task" | "pool" | "profile" | "verify" | "login" | "probe" | "legacy" | "external";
   label: string;
   legacy: boolean;
   managed: boolean;
@@ -338,6 +341,7 @@ export type BrowserSpaceItem = {
   ageMs: number | null;
   jobId: string | null;
   jobSourceHost: string | null;
+  jobs?: { id: string; sourceHost: string; kind: string }[];
   jobKind: string | null;
 };
 export type BrowserSpacesResponse = {

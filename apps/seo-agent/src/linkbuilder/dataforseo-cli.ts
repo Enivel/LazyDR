@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { join } from "node:path";
+import { toolPath } from "../config/local-tools.mjs";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { DataForSeoError } from "./dataforseo-budget.js";
@@ -25,7 +26,7 @@ export const runDataForSeo: CliCall = async (path, credentials, task, signal) =>
   const home = homedir();
   const isolated = credentials ? mkdtempSync(join(tmpdir(), "seo-dfs-")) : null;
   const env: NodeJS.ProcessEnv = {
-    PATH: [join(home, ".local/bin"), dirname(process.execPath), process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].filter(Boolean).join(delimiter),
+    PATH: toolPath(),
     HOME: isolated ?? home,
     DATAFORSEO_LOGIN: credentials?.login ?? process.env.DATAFORSEO_LOGIN ?? process.env.DATAFORSEO_USERNAME,
     DATAFORSEO_PASSWORD: credentials?.apiKey ?? process.env.DATAFORSEO_PASSWORD,

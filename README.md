@@ -26,10 +26,19 @@ Use **Node.js 24**, **pnpm 10.20.0** and Git. The tested setup is macOS. The loc
 git clone https://github.com/Enivel/LazyDR.git
 cd LazyDR
 pnpm install --frozen-lockfile
+pnpm doctor
 pnpm services
 ```
 
 Open [127.0.0.1:3100](http://127.0.0.1:3100). The first start builds the web app. The API listens on `127.0.0.1:4111`. Use **Ctrl+C** to stop both processes. Keep both ports private. Anyone who can access this local workbench has local administrator capabilities.
+
+### Before restoring or upgrading
+
+`pnpm doctor` checks local dependencies and inspects a stopped database in read-only mode. It runs offline and leaves the database, model keys, DataForSEO account and browser alone. Resolve unreadable files or an active service lock before continuing.
+
+- **Existing jobs can run at startup.** The saved `runner_enabled` and `cloud_sync_enabled` settings take precedence over `PUBLISH_RUNNER_ENABLED` and `SEO_CLOUD_ENABLED`. Check them on the original workstation before stopping and backing up. A manual pause can still allow individually released and safely interrupted jobs. Tasks interrupted after recording submission intent go to verification only. Use isolated fixtures for testing.
+- Back up the vault key with the database. Keep `~/.local/state/lazydr/` on its original machine. A new computer, database path or first upgrade of a legacy database without a local binding creates an independent device identity. Assign a distinct `SEO_CLOUD_DEVICE_ID` if an administrator uses a fixed ID. See [migration details](PRIVACY.md#device-migration).
+- macOS proxy settings include bypass rules. Add a model gateway hostname, IP or subnet to `NO_PROXY` or `no_proxy` when needed. These settings affect outbound requests only. Both listeners stay on `127.0.0.1`.
 
 ### Run your first project
 
@@ -37,6 +46,8 @@ Open [127.0.0.1:3100](http://127.0.0.1:3100). The first start builds the web app
 2. In **设置 → 模型与 API 配置**, enter your model endpoint, model name and key, then test the connection. If a site requires Google sign-in, sign in through Ego when prompted.
 3. Create a project under **项目**. Add a site you have permission to use in **外链库管理**. Start with an exploration task to inspect the form without submitting. A publishing task can make a real public submission.
 4. Complete any manual verification in Ego and resume the task in LazyDR. The workbench tracks submission, pending moderation and verified links separately.
+
+LazyDR checks visible signals on the Google account page without reading cookies. An unknown result can mean a network issue or a verification challenge. Check again after resolving it. A status check alone leaves the queue untouched. Resuming a Google pause requires a positive sign-in check.
 
 If you use multiple Google accounts in Ego, you can set `PUBLISH_ACCOUNT_EMAIL` in `apps/seo-agent/.env.local` to select one. See the [configuration example](apps/seo-agent/.env.example). Some discovery and metrics features require a separately configured DataForSEO CLI and may incur charges. [AI site classification](CONTRIBUTING.md#optional-site-classification) has its own requirements.
 
@@ -48,13 +59,17 @@ Toggle **设置 → 公共外链库** for all projects on this installation. You
 
 ## Local AI tools
 
-After starting the workbench, open [the local setup guide](http://127.0.0.1:3100/skill.md) on the same machine. For a stdio MCP client, run `pnpm build:mcp` and follow the [MCP configuration](apps/mcp/README.md). Give access only to trusted clients. Several tools can create jobs and publish content.
+Run your assistant on the same machine. First read `GET /api/auth/me` and require `mode=local`, `role=admin`, `isAdmin=true`, `authenticated=false` and `tenant=null`. Then read [`/skill.md`](http://127.0.0.1:3100/skill.md) at that origin. Stop on redirects, mismatched identity or unavailable local services. Keep the connection check read-only.
+
+- `pnpm skill:install` installs the [repository Skill](skills/lazydr/SKILL.md) to `~/.agents/skills/lazydr/SKILL.md` and preserves existing custom files. Reload it in a compatible local assistant.
+- For the optional [local stdio MCP](apps/mcp/README.md), run `pnpm build:mcp` followed by `pnpm -s mcp:config`. The generated configuration uses absolute paths for Node and the server. Check for old cloud or remote entries before enabling it in a trusted client.
+- Use `GET /api/publish/runner/status` and `GET /api/publish/jobs?jobId=A&jobId=B`. Save each new `batch.id` and its `jobIds`. Track those IDs individually. `queued`, `submitted` and `live` mean waiting, submitted and verified live respectively.
 
 ## Operations
 
 | Need | Action |
 | --- | --- |
-| Different ports | Run `SEO_LOCAL_WEB_PORT=3200 SEO_LOCAL_AGENT_PORT=4211 pnpm services`. Update MCP and local prompts to use the new ports. |
+| Different ports | Run `SEO_LOCAL_WEB_PORT=3200 SEO_LOCAL_AGENT_PORT=4211 pnpm services`. Pass the same port variables to the MCP configuration and Skill installation commands. |
 | Backup | Stop both services. Securely back up `apps/seo-agent/data/` together with its encryption key and your local environment file. Never post them in an issue. |
 | Upgrade | Back up first, pull the reviewed version, run `pnpm install --frozen-lockfile` and `pnpm build`, then restart with `pnpm services`. |
 | Troubleshoot | Check `logs/agent.log` and `logs/web.log` locally. Use a single running instance per database. |

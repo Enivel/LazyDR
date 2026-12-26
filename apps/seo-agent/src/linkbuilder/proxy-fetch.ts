@@ -1,3 +1,5 @@
+import { bypassProxy, proxyEnvironment } from "../config/local-network.mjs";
+import { gatewayFetch } from "../config/gateway-fetch.js";
 import { execFileSync } from "node:child_process";
 import http from "node:http";
 import https from "node:https";
@@ -33,38 +35,13 @@ export function detectSystemProxyUrl(forceRefresh = false): string | null {
   }
   try {
     const out = execFileSync("scutil", ["--proxy"], { encoding: "utf8", timeout: 1500 });
-    const httpsOn = /HTTPSEnable\s*:\s*1/.test(out);
-    const httpsHost = /HTTPSProxy\s*:\s*(\S+)/.exec(out)?.[1];
-    const httpsPort = /HTTPSPort\s*:\s*(\d+)/.exec(out)?.[1];
-    if (httpsOn && httpsHost && httpsPort) {
-      cachedProxyUrl = `http://${httpsHost}:${httpsPort}`;
-      return cachedProxyUrl;
-    }
-    const httpOn = /HTTPEnable\s*:\s*1/.test(out);
-    const httpHost = /HTTPProxy\s*:\s*(\S+)/.exec(out)?.[1];
-    const httpPort = /HTTPPort\s*:\s*(\d+)/.exec(out)?.[1];
-    if (httpOn && httpHost && httpPort) {
-      cachedProxyUrl = `http://${httpHost}:${httpPort}`;
-      return cachedProxyUrl;
-    }
+    cachedProxyUrl = proxyEnvironment({}, out).HTTPS_PROXY || null;
+    return cachedProxyUrl;
   } catch {
     /* ignore scutil failure */
   }
   cachedProxyUrl = null;
   return null;
-}
-
-function isBypassHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  return (
-    h === "localhost" ||
-    h === "127.0.0.1" ||
-    h === "::1" ||
-    h.endsWith(".local") ||
-    h.startsWith("10.") ||
-    h.startsWith("192.168.") ||
-    /^172\.(?:1[6-9]|2\d|3[01])\./.test(h)
-  );
 }
 
 function normalizeHeaders(initHeaders?: HeadersInit): Record<string, string> {
@@ -295,8 +272,8 @@ export async function proxyFetch(input: string | URL | Request, init?: RequestIn
     return fetch(input, init);
   }
   const proxyUrl = detectSystemProxyUrl();
-  if (!proxyUrl || isBypassHost(parsed.hostname) || !/^https?:$/.test(parsed.protocol)) {
-    return fetch(input, init);
+  if (!proxyUrl || bypassProxy(parsed) || !/^https?:$/.test(parsed.protocol)) {
+    return gatewayFetch(input, init);
   }
 
   let currentUrl = parsed.href;

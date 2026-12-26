@@ -1,8 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import initSqlJs from "sql.js";
+import { existsSync, mkdirSync, readlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Frame, type Page, type Request } from "playwright-core";
 import { appRoot } from "../config/env.js";
@@ -17,7 +14,7 @@ import {
   type SessionCreateOptions,
 } from "./ego-browser.js";
 import { isNoiseIframeUrl } from "./ego-iframe-parser.mjs";
-import { submissionContextScript, type SubmissionContext } from "./ego-session-guards.mjs";
+import { probeGoogleSession, submissionContextScript, type GoogleSessionState, type SubmissionContext } from "./ego-session-guards.mjs";
 import { searchGmail } from "./gmail.js";
 import { googleSignIn } from "./google-auth.js";
 import { planTrajectory } from "./human-pointer.js";
@@ -379,10 +376,8 @@ export class BrowserManager {
       if (this.foreignProfilePid()) throw new Error("专用浏览器没有在 10 秒内退出，请手动退出该 Chrome（⌘Q）");
     }
     this.manualLogin = false;
-    // Verify instead of assuming: the person may have closed the window without finishing the sign-in.
-    const loggedIn = await this.hasGoogleSession();
-    this.googleSession = loggedIn ? "unknown" : "signed_out";
-    return { ...this.status(), loggedIn };
+    const state = await this.checkGoogleSession();
+    return { ...this.status(), loggedIn: state === "ok" };
   }
 
   async getContext(): Promise<BrowserContext> {
@@ -426,46 +421,19 @@ export class BrowserManager {
 
   setGoogleSession(state: "ok" | "signed_out" | "unknown") { this.googleSession = state; }
 
-  /**
-   * Proves the session works by opening a page that needs a login: a signed-in browser stays on myaccount.google.com,
-   * a signed-out one is sent to the sign-in page. Visiting also lets Google rotate the session's refresh cookie, which
-   * keeps a long-lived profile logged in, so this doubles as the keep-alive.
-   */
-  async checkGoogleSession(context?: BrowserContext): Promise<"ok" | "signed_out"> {
-    const target = context ?? (await this.getContext());
-    const page = await target.newPage();
+  async checkGoogleSession(context?: BrowserContext): Promise<GoogleSessionState> {
+    let page: Page | undefined;
+    let state: GoogleSessionState = "unknown";
     try {
-      await page.goto("https://myaccount.google.com/", { waitUntil: "domcontentloaded", timeout: 30_000 });
-      await page.waitForTimeout(1500);
-      const signedIn = new URL(page.url()).hostname === "myaccount.google.com";
-      if (!context) this.googleSession = signedIn ? "ok" : "signed_out";
-      return signedIn ? "ok" : "signed_out";
+      page = await (context ?? await this.getContext()).newPage();
+      state = await probeGoogleSession(page);
+    } catch {
+      // 专用浏览器暂时不可用，不能据此判断账号已退出。
     } finally {
-      await page.close().catch(() => undefined);
+      await page?.close().catch(() => undefined);
     }
-  }
-
-  /**
-   * Whether the profile holds a Google sign-in. Cookie names and expiry are stored in clear (only values are encrypted),
-   * so this reads a copy of the cookie file and never starts or disturbs a browser. Call it after Chrome has exited:
-   * it writes cookies to disk with a delay.
-   */
-  async hasGoogleSession(profileDir = PROFILE_DIR): Promise<boolean> {
-    const source = resolve(profileDir, "Default/Cookies");
-    if (!existsSync(source)) return false;
-    const copy = mkdtempSync(resolve(tmpdir(), "lb-cookies-"));
-    try {
-      copyFileSync(source, resolve(copy, "Cookies"));
-      const require = createRequire(import.meta.url);
-      const SQL = await initSqlJs({ locateFile: () => require.resolve("sql.js/dist/sql-wasm.wasm") });
-      const db = new SQL.Database(readFileSync(resolve(copy, "Cookies")));
-      try {
-        const chromeNow = (Math.floor(Date.now() / 1000) + 11644473600) * 1_000_000; // Chrome counts microseconds since 1601
-        const rows = db.exec(`SELECT COUNT(*) FROM cookies WHERE host_key LIKE '%google.com' AND name IN ('SID','__Secure-1PSID','__Secure-3PSID','SAPISID','__Secure-1PAPISID')
-          AND (has_expires = 0 OR expires_utc > ${chromeNow})`);
-        return Number(rows[0]?.values[0]?.[0] ?? 0) > 0;
-      } finally { db.close(); }
-    } catch { return false; } finally { rmSync(copy, { recursive: true, force: true }); }
+    if (!context) this.googleSession = state;
+    return state;
   }
 
   status(): BrowserStatus { return { driver: "playwright", launched: Boolean(this.context), manualLogin: this.manualLogin || this.profileHeldElsewhere(), googleSession: this.googleSession, profileDir: PROFILE_DIR }; }
@@ -1407,7 +1375,7 @@ export class BrowserSession implements IBrowserSession {
 /**
  * 统一浏览器驱动门面：默认使用 Ego Lite（PUBLISH_BROWSER_DRIVER=ego），
  * 仅当显式设置 PUBLISH_BROWSER_DRIVER=playwright 时回退到自启动 Playwright Chrome。
- * 保留对显式传入 profileDir / context 的单测兼容。
+ * 测试可显式传入隔离的浏览器上下文。
  */
 class ActiveBrowserManager implements IBrowserManager {
   private readonly ego = new EgoBrowserManager();
@@ -1429,10 +1397,6 @@ class ActiveBrowserManager implements IBrowserManager {
   checkGoogleSession(context?: BrowserContext) {
     if (context) return this.playwright.checkGoogleSession(context);
     return this.active.checkGoogleSession();
-  }
-  hasGoogleSession(profileDir?: string) {
-    if (profileDir) return this.playwright.hasGoogleSession(profileDir);
-    return this.active.hasGoogleSession();
   }
   status() { return this.active.status(); }
   publicPage() { return this.playwright.publicPage(); }

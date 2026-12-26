@@ -176,7 +176,7 @@ test("late pool failures cannot override Google, balance or auth pauses", async 
     assert.equal(runner.status().enabled, false);
     if (kind === "google") {
       assert.equal(runner.setEnabled(true).enabled, false);
-      assert.equal((await runner.afterGoogleLogin(false)).resumed, false);
+      assert.equal((await runner.afterGoogleLogin("signed_out")).resumed, false);
     } else {
       assert.equal(runner.setEnabled(true).pausedKind, "ego");
       assert.equal(await runner.tryAutoRecoverEgo(async () => ({ ok: true, bridgeRunning: true })), true);
@@ -453,4 +453,139 @@ test("ModelServiceError requeues with refunded attempts, cools down, and pauses 
     if (prevCooldown === undefined) delete process.env.PUBLISH_MODEL_ERROR_COOLDOWN_MS;
     else process.env.PUBLISH_MODEL_ERROR_COOLDOWN_MS = prevCooldown;
   }
+});
+
+
+test("Google 暂停仅在确认登录后解除，不重排有提交意图的任务，尊重手动暂停", async () => {
+  for (const manualPause of [false, true]) {
+    const { store, db } = setup();
+    const runner = new LinkRunner();
+    Object.assign(runner, { tick: async () => {} });
+    runner.attachStoreForTest(store);
+    runner.setEnabled(true);
+    store.createBatch({ name: "session", kind: "publish", hosts: ["blog.example.com", "dir.example.net"], projectIds: ["p1"] });
+    const [a, b] = store.claimNextJobs(2);
+    runner.handleJobError(store, a, { cancelled: false }, new GoogleSignedOutError("signed out"));
+    assert.equal(store.getJob(a.id)?.status, "queued");
+    store.markSubmissionIntent(b.id);
+    for (const job of [a, b]) store.updateJob(job.id, { status: "needs_human", reason: "专用浏览器没有登录 Google" });
+    if (manualPause) runner.setEnabled(false);
+    for (const state of ["signed_out", "unknown"] as const) {
+      const response = await runner.afterGoogleLogin(state);
+      assert.equal(response.resumed, false);
+      assert.equal(response.requeued, 0);
+      assert.equal(runner.status().pausedKind, "google");
+      if (state === "unknown") assert.match(runner.status().pausedReason!, /无法确认/);
+      assert.equal(store.getJob(a.id)?.status, "needs_human");
+    }
+    const ok = await runner.afterGoogleLogin("ok");
+    assert.equal(ok.resumed, !manualPause);
+    assert.equal(ok.requeued, 1);
+    assert.equal(store.getJob(a.id)?.status, "queued");
+    assert.equal(store.getJob(b.id)?.status, "needs_human");
+    assert.ok(store.getJob(b.id)?.submissionIntentAt);
+    db.close();
+  }
+});
+
+test("已连接的空闲浏览器冷启动探测一次，网络失败不会误暂停，登录页才暂停", async t => {
+  const { browserManager } = await import("./browser.js");
+  const runner = new LinkRunner();
+  const { store, db } = setup();
+  Object.assign(runner, { tick: async () => {} });
+  runner.attachStoreForTest(store);
+  runner.setEnabled(true);
+  const status = browserManager.status();
+  t.mock.method(browserManager, "status", () => ({ ...status, launched: true, googleSession: "unknown" }));
+  const probe = t.mock.method(browserManager, "checkGoogleSession", async () => { throw new Error("offline"); });
+  await Promise.all([runner["keepGoogleAlive"](), runner["keepGoogleAlive"]()]);
+  await runner["keepGoogleAlive"]();
+  assert.equal(probe.mock.callCount(), 1);
+  assert.equal(runner.status().enabled, true);
+  runner["lastGoogleCheck"] = 0;
+  probe.mock.mockImplementation(async () => "signed_out" as const);
+  await runner["keepGoogleAlive"]();
+  assert.equal(runner.status().pausedKind, "google");
+  runner["lastGoogleCheck"] = 0;
+  await runner["keepGoogleAlive"]();
+  assert.equal(probe.mock.callCount(), 2);
+  db.close();
+});
+
+test("Ego 手动确认和恢复共用三态页面探测，过期的肯定结果不能覆盖退出状态", async () => {
+  const { EgoBrowserManager } = await import("./ego-browser.js");
+  const ego = new EgoBrowserManager();
+  let calls = 0;
+  Object.assign(ego["bridge"], { call: async (method: string) => {
+    assert.ok(["finishManualLogin", "checkGoogleSession"].includes(method));
+    calls++;
+    if (calls === 1) throw new Error("timeout");
+    return { state: "ok" };
+  } });
+  const failed = await ego.finishManualLogin();
+  assert.equal(failed.googleSession, "unknown");
+  assert.equal(failed.loggedIn, false);
+  assert.equal((await ego.finishManualLogin()).loggedIn, true);
+  const pending = ego.checkGoogleSession();
+  ego.setGoogleSession("signed_out");
+  assert.equal(await pending, "unknown");
+  assert.equal(ego.status().googleSession, "signed_out");
+  assert.deepEqual(await Promise.all([ego.checkGoogleSession(), ego.checkGoogleSession()]), ["ok", "ok"]);
+  assert.equal(calls, 4);
+  const outdated = ego.finishManualLogin();
+  ego.setGoogleSession("ok");
+  const receipt = await outdated;
+  assert.equal(receipt.loggedIn, false);
+  assert.equal(receipt.googleSession, "unknown");
+});
+
+
+test("空间快照必须同时匹配空间与会话，复用池列出全部关联任务且不绑定过期会话", async () => {
+  const { inspectTaskSpaces } = await import("./ego-window-registry.mjs");
+  const { store, db } = setup();
+  const runner = new LinkRunner();
+  runner.attachStoreForTest(store);
+  const batch = store.createBatch({ name: "space", kind: "publish", hosts: ["blog.example.com", "dir.example.net"], projectIds: ["p1"] });
+  const [a, b] = batch.jobIds;
+  for (const [jobId, sessionId] of [[a, "first"], [b, "second"]]) {
+    runner["onSession"](jobId, { spaceId: 77, sessionId } as import("./ego-browser.js").IBrowserSession);
+  }
+  const raw = { id: 77, name: "SEO · 任务 · stale.example · #7", createdBy: "agent", ownership: "agent" };
+  const [space] = inspectTaskSpaces([raw], [{ spaceId: 77, sessionId: "second", kind: "task", createdAt: 5 }]).spaces;
+  const view = runner.describeSpace(space);
+  assert.equal(view.jobId, b);
+  assert.equal(view.jobSourceHost, "dir.example.net");
+  assert.equal(view.name, "SEO · 任务 · dir.example.net · #7");
+  assert.equal(runner.describeSpace({ ...space, sessionId: "expired" }).jobId, null);
+  assert.equal(runner.describeSpace({ ...space, spaceId: 78 }).jobId, null);
+  assert.equal(runner.describeSpace({ ...space, managed: false }).jobId, null);
+  const pool = runner.describeSpace({ ...space, kind: "pool", sessionId: null, sessionIds: ["first", "second"] });
+  assert.deepEqual(pool.jobs.map(j => j.id), [a, b]);
+  assert.equal(pool.jobId, null);
+  runner["onSession"](a, null);
+  runner["onSession"](b, null);
+  db.close();
+});
+
+test("手动暂停的冷启动只探测已就绪浏览器，不改变调度状态和任务顺序", async t => {
+  const { browserManager } = await import("./browser.js");
+  const { store, db } = setup();
+  const runner = new LinkRunner();
+  runner.attachStoreForTest(store);
+  runner.setEnabled(false);
+  const batch = store.createBatch({ name: "cold", kind: "publish", hosts: ["blog.example.com"], projectIds: ["p1"] });
+  const status = browserManager.status();
+  let launched = false;
+  t.mock.method(browserManager, "status", () => ({ ...status, launched, googleSession: "unknown" }));
+  const probe = t.mock.method(browserManager, "checkGoogleSession", async () => "ok" as const);
+  await runner["keepGoogleAlive"](true);
+  assert.equal(probe.mock.callCount(), 0);
+  launched = true;
+  await runner["keepGoogleAlive"](true);
+  await runner["keepGoogleAlive"]();
+  assert.equal(probe.mock.callCount(), 1);
+  assert.equal(runner.status().enabled, false);
+  assert.equal(store.getMeta("runner_enabled"), "0");
+  assert.equal(store.getJob(batch.jobIds[0])?.status, "queued");
+  db.close();
 });

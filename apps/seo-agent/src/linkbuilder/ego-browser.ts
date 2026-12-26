@@ -9,7 +9,7 @@ import type { EgoSpaceInfo, EgoSpacesSnapshot, EgoSpacesSummary } from "./ego-wi
 import type { MailMessage } from "./gmail.js";
 import { GoogleSignedOutError, type GoogleAuthResult } from "./google-auth.js";
 import type { CapturedSubmitRequest } from "./network-capture.mjs";
-import type { SubmissionContext } from "./ego-session-guards.mjs";
+import type { GoogleSessionState, SubmissionContext } from "./ego-session-guards.mjs";
 import type { CheckLinkOptions, LinkCheck } from "./verify.js";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
@@ -129,8 +129,7 @@ export interface IBrowserManager {
   openManualLogin(url?: string): Promise<void>;
   finishManualLogin(): Promise<BrowserStatus & { loggedIn: boolean }>;
   setGoogleSession(state: "ok" | "signed_out" | "unknown"): void;
-  checkGoogleSession(context?: unknown): Promise<"ok" | "signed_out">;
-  hasGoogleSession(profileDir?: string): Promise<boolean>;
+  checkGoogleSession(context?: unknown): Promise<GoogleSessionState>;
   status(): BrowserStatus;
   /** 用浏览器验证页面是否包含指向 landingUrl 的超链接并可顺手截取高亮成果图 */
   verifyUrl?(pageUrl: string, landingUrl: string, snippets: string[], options?: CheckLinkOptions & { captureOnly?: boolean }): Promise<LinkCheck>;
@@ -142,7 +141,6 @@ export interface IBrowserManager {
   closeSpace?(spaceId: number, options?: { force?: boolean }): Promise<EgoSpaceCloseResult>;
   /** 轻量健康探测：仅探测已在运行的 Ego 桥接，绝不冷拉起已退出的 Ego */
   probeHealth?(): Promise<{ ok: boolean; bridgeRunning: boolean; reason?: string }>;
-  isBridgeRunning?(): boolean;
   /** 当前桥接进程是否已处于连接状态（避免僵尸巡检在 Ego 未启动时强行冷拉起 Ego Lite） */
   isBridgeRunning?(): boolean;
   close(): Promise<void>;
@@ -659,7 +657,9 @@ export class EgoBrowserManager implements IBrowserManager {
   private readonly workers: EgoBridgeClient[] = [];
   private readonly bridgeLoad = new Map<EgoBridgeClient, number>();
   private manualLogin = false;
-  private googleSession: "unknown" | "ok" | "signed_out" = "unknown";
+  private googleSession: GoogleSessionState = "unknown";
+  private googleRevision = 0;
+  private googleProbe: Promise<GoogleSessionState> | null = null;
   private lastSpacesSummary: EgoSpacesSummary | null = null;
   private cleanupStats: EgoAutoCleanupStats = {
     lastRunAt: null,
@@ -765,6 +765,7 @@ export class EgoBrowserManager implements IBrowserManager {
 
   async openManualLogin(url = "https://accounts.google.com/") {
     if (this.manualLogin) return;
+    this.setGoogleSession("unknown");
     this.manualLogin = true;
     try {
       await this.bridge.call("openManualLogin", { url }, 35_000);
@@ -775,25 +776,35 @@ export class EgoBrowserManager implements IBrowserManager {
   }
 
   async finishManualLogin() {
-    const res = await this.bridge.call<{ loggedIn: boolean }>("finishManualLogin", {}, 30_000);
+    this.setGoogleSession("unknown");
+    const state = await this.readGoogleSession("finishManualLogin");
     this.manualLogin = false;
-    this.googleSession = res.loggedIn ? "ok" : "signed_out";
-    return { ...this.status(), loggedIn: Boolean(res.loggedIn) };
+    return { ...this.status(), googleSession: state, loggedIn: state === "ok" };
   }
 
-  setGoogleSession(state: "ok" | "signed_out" | "unknown") {
+  setGoogleSession(state: GoogleSessionState) {
+    this.googleRevision++;
+    this.googleProbe = null;
     this.googleSession = state;
   }
 
-  async checkGoogleSession(): Promise<"ok" | "signed_out"> {
-    const res = await this.bridge.call<{ state: "ok" | "signed_out" }>("checkGoogleSession", {}, 45_000);
-    this.googleSession = res.state;
-    return res.state;
+  private async readGoogleSession(method: "checkGoogleSession" | "finishManualLogin"): Promise<GoogleSessionState> {
+    const revision = this.googleRevision;
+    const result = await this.bridge.call<{ state: GoogleSessionState }>(method, {}, 45_000).catch(() => null);
+    if (revision !== this.googleRevision) return "unknown";
+    this.googleSession = result?.state === "ok" || result?.state === "signed_out" ? result.state : "unknown";
+    return this.googleSession;
   }
 
-  async hasGoogleSession(): Promise<boolean> {
-    const res = await this.bridge.call<{ loggedIn: boolean }>("hasGoogleSession", {}, 25_000).catch(() => ({ loggedIn: false }));
-    return Boolean(res.loggedIn);
+  async checkGoogleSession(): Promise<GoogleSessionState> {
+    if (this.manualLogin) return "unknown";
+    if (!this.googleProbe) {
+      const probe = this.readGoogleSession("checkGoogleSession").finally(() => {
+        if (this.googleProbe === probe) this.googleProbe = null;
+      });
+      this.googleProbe = probe;
+    }
+    return this.googleProbe;
   }
 
   async verifyUrl(

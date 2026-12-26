@@ -16,6 +16,8 @@ pnpm test
 pnpm lint
 ```
 
+Run `pnpm doctor` before opening restored data. The test runner uses temporary databases and blocks unmocked external fetches. Keep external calls behind local fixtures, including background validation after a mock submission. Never enable browser cookie access for Google checks. Run `pnpm skill:install` only when you want to install the Skill into your local assistant.
+
 For UI development, use `pnpm dev`. For a production-style local session, use `pnpm services`. Set `SEO_CLOUD_ENABLED=false` before first launch when working with fixtures. Use a separate checkout for testing. A saved community setting overrides the default.
 
 ## Review checklist

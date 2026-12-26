@@ -1,3 +1,4 @@
+import { gatewayFetch } from "../config/gateway-fetch.js";
 import { existsSync, readFileSync } from "node:fs";
 import "../config/env.js";
 import { readModelConfig, withUnrestrictedPrompt, type ModelConfig } from "../config/model-config.js";
@@ -85,7 +86,7 @@ async function fetchWithRetry(
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const response = await fetch(url, buildInit());
+      const response = await gatewayFetch(url, buildInit());
       if ((response.status === 429 || response.status === 502 || response.status === 503 || response.status === 504) && attempt < maxRetries) {
         await response.text().catch(() => "");
         await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
@@ -286,7 +287,7 @@ export async function callVisionRatio(
   const visionModel = process.env.PUBLISH_VISION_MODEL ?? config.model;
   const effectiveSystem = withUnrestrictedPrompt(system, config);
   const thinkingPatch = buildThinkingPatch(baseUrl, visionModel, true);
-  const response = await fetch(`${baseUrl}/chat/completions`, {
+  const response = await gatewayFetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     signal: AbortSignal.timeout(options.timeoutMs ?? 12_000),
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` },
@@ -366,7 +367,7 @@ export async function callVisionBatchRatios(
   const visionModel = process.env.PUBLISH_VISION_MODEL ?? config.model;
   const effectiveSystem = withUnrestrictedPrompt(system, config);
   const thinkingPatch = buildThinkingPatch(baseUrl, visionModel, true);
-  const response = await fetch(`${baseUrl}/chat/completions`, {
+  const response = await gatewayFetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     signal: AbortSignal.timeout(options.timeoutMs ?? 12_000),
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` },

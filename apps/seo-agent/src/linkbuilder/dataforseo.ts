@@ -1,3 +1,4 @@
+import { dataForSeoReadiness } from "../config/local-tools.mjs";
 import { z } from "zod";
 import { DataForSeoError, MICROS, reserve, usage, type Purpose } from "./dataforseo-budget.js";
 import { CliNotStarted, credentialsSchema, runDataForSeo, type CliCall, type Credentials } from "./dataforseo-cli.js";
@@ -173,9 +174,18 @@ export class DataForSeo {
     return cfg.enabled && cfg.useForMetrics;
   }
 
+  readiness(store: LinkStore) {
+    try {
+      const { enabled, source, encrypted } = this.config(store);
+      return dataForSeoReadiness({ enabled, source, hasCredentials: Boolean(encrypted) });
+    } catch {
+      return { state: "invalid", message: "无法读取本机 DataForSEO 设置，请核对凭据与预算。" };
+    }
+  }
+
   status(store: LinkStore, month?: string) {
     const { encrypted, ...config } = this.config(store);
-    return { config: { ...config, hasCredentials: !!encrypted }, ...usage(store, config, this.now(), month) };
+    return { config: { ...config, hasCredentials: !!encrypted }, readiness: this.readiness(store), ...usage(store, config, this.now(), month) };
   }
 
   private credentials(config: Config): Credentials | null {

@@ -5,24 +5,21 @@
 import { spawn, execFileSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { createConnection } from "node:net";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { proxyEnvironment } from "../apps/seo-agent/src/config/local-network.mjs";
+import { toolPath } from "../apps/seo-agent/src/config/local-tools.mjs";
+import { agentEnvironment, describePlan, localPorts, preflight, requireNode24, root } from "./local-runtime.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+requireNode24();
 const logs = resolve(root, "logs");
-mkdirSync(logs, { recursive: true });
-const LOCK_EXIT = 78; // the API refuses to start when another process owns the database; retrying cannot help
-
-const webPort = Number(process.env.SEO_LOCAL_WEB_PORT ?? 3100);
-const agentPort = Number(process.env.SEO_LOCAL_AGENT_PORT ?? 4111);
-for (const port of [webPort, agentPort]) {
-  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("本地服务端口必须是 1024 到 65535 的整数");
-}
-if (webPort === agentPort) throw new Error("Web 和 API 必须使用不同端口");
-
+const LOCK_EXIT = 78;
+const { webPort, agentPort } = localPorts(process.env);
+const instance = randomUUID();
 const services = [
-  { name: "agent", port: agentPort, cwd: resolve(root, "apps/seo-agent"), args: ["exec", "tsx", "src/server.ts"], stopOn: [LOCK_EXIT] },
-  { name: "web", port: webPort, cwd: resolve(root, "apps/web"), args: ["start"], stopOn: [] },
+  { name: "agent", port: agentPort, cwd: resolve(root, "apps/seo-agent"), args: ["--import", "tsx", "src/server.ts"], stopOn: [LOCK_EXIT] },
+  { name: "web", port: webPort, cwd: resolve(root, "apps/web"), args: ["runtime/local-server.mjs"], stopOn: [] },
 ];
 
 const stamp = () => new Date().toISOString();
@@ -39,48 +36,50 @@ for (const service of services) {
     process.exit(1);
   }
 }
+const localConfig = agentEnvironment();
+const plan = await preflight(localConfig);
+for (const line of describePlan(plan)) say(line);
+if (plan.database === "unreadable") process.exit(1);
+mkdirSync(logs, { recursive: true, mode: 0o700 });
 if (!existsSync(resolve(root, "apps/web/.next/BUILD_ID"))) {
-  say("web 尚未构建，先执行 build…");
-  execFileSync("pnpm", ["--filter", "@seo-tools/web", "build"], { cwd: root, stdio: "inherit" });
+  say("Web 尚未构建，先执行 build…");
+  const cwd = resolve(root, "apps/web");
+  const next = createRequire(resolve(cwd, "package.json")).resolve("next/dist/bin/next");
+  execFileSync(process.execPath, [next, "build"], { cwd, env: { ...process.env, PATH: toolPath() }, stdio: "inherit" });
 }
 
 let stopping = false;
 const children = new Map();
 
-/** 读取 macOS 系统代理（如 Clash 127.0.0.1:7897），让 Node 24 子进程 fetch 自动走系统代理访问海外站点 */
-function buildChildEnv() {
-  const env = {
-    ...process.env,
+function buildChildEnv(service) {
+  const source = service.name === "agent" ? agentEnvironment() : process.env;
+  let system = "";
+  if (process.platform === "darwin" && source.PUBLISH_SYSTEM_PROXY !== "false") {
+    try { system = execFileSync("/usr/sbin/scutil", ["--proxy"], { encoding: "utf8", timeout: 1500 }); }
+    catch { /* 未启用系统代理 */ }
+  }
+  return proxyEnvironment({
+    ...source,
+    PATH: toolPath(source),
     SEO_LOCAL_WEB_PORT: String(webPort),
     SEO_LOCAL_AGENT_PORT: String(agentPort),
-  };
-  if (!env.HTTP_PROXY && !env.HTTPS_PROXY && process.platform === "darwin") {
-    try {
-      const out = execFileSync("scutil", ["--proxy"], { encoding: "utf8", timeout: 1500 });
-      const host = /HTTPSProxy\s*:\s*(\S+)/.exec(out)?.[1] || /HTTPProxy\s*:\s*(\S+)/.exec(out)?.[1];
-      const port = /HTTPSPort\s*:\s*(\d+)/.exec(out)?.[1] || /HTTPPort\s*:\s*(\d+)/.exec(out)?.[1];
-      const enabled = /HTTPSEnable\s*:\s*1/.test(out) || /HTTPEnable\s*:\s*1/.test(out);
-      if (enabled && host && port) {
-        env.HTTP_PROXY = `http://${host}:${port}`;
-        env.HTTPS_PROXY = `http://${host}:${port}`;
-      }
-    } catch { /* ignore */ }
-  }
-  if (env.HTTP_PROXY || env.HTTPS_PROXY) {
-    env.NODE_USE_ENV_PROXY = env.NODE_USE_ENV_PROXY || "1";
-    env.NO_PROXY = env.NO_PROXY || "127.0.0.1,localhost,::1";
-  }
-  return env;
+    LAZYDR_LOCAL_INSTANCE: instance,
+  }, system);
 }
 
 function start(service, attempt = 0) {
   if (stopping) return;
   const logFd = openSync(resolve(logs, `${service.name}.log`), "a");
-  const child = spawn("pnpm", service.args, { cwd: service.cwd, detached: true, stdio: ["ignore", logFd, logFd], env: buildChildEnv() });
+  const child = spawn(process.execPath, service.args, { cwd: service.cwd, detached: true, stdio: ["ignore", logFd, logFd], env: buildChildEnv(service) });
   closeSync(logFd);
   children.set(service.name, child);
   const startedAt = Date.now();
   say(`${service.name} 已启动（pid ${child.pid}）`);
+  child.on("error", () => {
+    children.delete(service.name);
+    say(`无法启动 ${service.name}，请用 pnpm doctor 检查本机环境。`);
+    void shutdown(1);
+  });
   child.on("exit", (code, signal) => {
     children.delete(service.name);
     if (stopping) return;

@@ -28,6 +28,12 @@ When switched off, the workbench stops future catalog sync and collaborative dis
 - Treat `apps/seo-agent/data/`, `.env.local`, profiles, backups, evidence, and `logs/` as private. Some credentials are encrypted with `data/publication-auth.key`. The database and media as a whole are not encrypted by this feature.
 - This workbench is designed for a trusted machine and a local administrator. Keep the loopback ports private. Report accidental exposure via [private security reporting](SECURITY.md).
 
+## Device migration
+
+Each database path has a random marker under `~/.local/state/lazydr/`. Only its digest is saved alongside the database identity. The marker stays local and uses no hardware identifier. Keep it on the original computer and outside portable backups. Copying the entire user profile, including that marker and database at the same path, can duplicate the binding. Exclude the marker directory when migrating.
+
+On first upgrade of an unbound database, or when its marker changes, LazyDR replaces the random device ID and automatic installation credential together. It registers only when sharing is enabled. Existing projects, jobs, preferences, administrator configuration and personal tokens are preserved. A revoked or unreadable installation stops sharing until reviewed. A copied fixed identifier requires a unique administrator setting on the destination. Never share the database or its vault key in support logs.
+
 ## 公共库与本机数据
 
 以上说明适用于默认自动连接的自部署实例。首次运行会自动连接 `https://lazydr.com`，本地随机生成设备标识和安装凭据，凭据通过本机密钥加密保存。服务端保存凭据摘要、设备关联、时间、用于登记限流的每日网络摘要和贡献记录，便于追溯与纠错。无需创建云端账号，普通安装只有贡献者权限。
@@ -41,3 +47,9 @@ When switched off, the workbench stops future catalog sync and collaborative dis
 - **公开榜单**由本地挖链器独立读取，默认开启。即使关闭公共库，程序仍可能请求 dev.to 文章列表和详情，以及 Show HN（通过 Algolia）的公开列表。可在 **外链库管理 → 自动挖链** 中取消勾选 **同时收集公共新品榜单种子（dev.to + Show HN）** 并保存规则。
 - **其他网络连接**由具体操作决定。模型会接收任务上下文，数据服务接收查询，目标站点接收提交内容，网页可能加载 Google 字体。公共库开关只管理公共库相关请求。
 - **本机安全**请妥善保管 `apps/seo-agent/data/`、环境文件、浏览器目录、证据、备份和日志。部分凭据采用本机密钥加密，项目库和素材并未整体加密。不要把免登录的本机端口暴露给其他人。发现泄漏请使用[私密反馈渠道](SECURITY.md)。
+
+### 换机与设备标识
+
+每个数据库路径对应一份随机标记，保存在本机 `~/.local/state/lazydr/`。数据库只保存标记摘要。随机标记不依赖硬件序列号，也不会上传。请勿跨设备复制该目录，整机克隆时连同标记和相同路径一起复制可能导致身份重复。
+
+旧版未绑定数据库首次升级、换机或更换库路径后，本机会同时更换随机设备 ID 和自动安装凭据。只在共享开启时登记。项目、任务、同步开关、个人令牌和管理员配置保留。原安装已撤销或密文不可读时，先检查备份与本机密钥。管理员使用固定 ID 时，迁移后要设置独立值。请勿把数据文件或密钥提交到仓库。

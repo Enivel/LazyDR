@@ -126,6 +126,7 @@ export type MonitorStatus = {
 };
 
 export type DataForSeoStatus = {
+  readiness?: { state: string; message: string };
   config: Config;
   date: string;
   month: string;
@@ -520,6 +521,9 @@ export function DataForSeoPanel({
       </div>
 
       <ErrorNotice message={error} />
+      {data?.config.enabled && data.readiness && (
+        <p className="text-sm text-muted-foreground" role="status">{data.readiness.message}</p>
+      )}
       {data && <Summary data={data} />}
 
       {data?.monitor?.estimate && (

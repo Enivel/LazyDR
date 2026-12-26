@@ -93,3 +93,39 @@ test("Three-channel routing isolates http / ego_fast / ego_interactive and LinkR
   assert.equal(st.channels.ego_interactive.concurrency, 4);
   assert.equal(st.concurrency, 12);
 });
+
+
+test("预生成的重试和降级可定位到任务，不输出模型原始错误或秘密", async t => {
+  const { ModelServiceError, ModelUnavailableError } = await import("./model.js");
+  const logs: string[] = [];
+  t.mock.method(console, "warn", (...values: unknown[]) => { logs.push(values.join(" ")); });
+  for (const auth of [false, true]) {
+    const { store, db } = setup();
+    const host = "prefetch.example";
+    store.addSite("https://" + host);
+    store.applySiteReport(host, { status: "workable", linkType: "目录站收录" });
+    store.saveRecipe(host, {
+      startUrl: "https://" + host,
+      steps: [{ op: "type", target: { tag: "textarea", name: "Text", nth: 0 }, slot: "content", contentKey: "c1", format: "plain" }],
+      sourceJobId: "seed",
+    });
+    const { jobIds: [id] } = store.createBatch({ name: "fixture", kind: "publish", hosts: [host], projectIds: ["p1"] });
+    const prefetch = new ContentPrefetcher({ retryDelayMs: 1, model: async () => {
+      const secret = "DO_NOT_LOG fixture@example.test";
+      throw auth ? new ModelUnavailableError("auth", secret) : new ModelServiceError(secret, 502, secret);
+    } });
+    assert.equal(prefetch.kick(store), 1);
+    await prefetch.drain();
+    const stats = prefetch.stats();
+    assert.equal(stats.retried, auth ? 0 : 2);
+    assert.equal(stats.failed, auth ? 0 : 1);
+    assert.equal(stats.lastIssue?.attempt, auth ? 1 : 3);
+    assert.equal(stats.lastIssue?.outcome, auth ? "paused" : "fallback");
+    assert.equal(stats.lastIssue?.jobId, id);
+    assert.match(stats.lastIssue!.reason, auth ? /认证失败/ : /502/);
+    assert.ok(logs.some(item => item.includes(id)));
+    assert.doesNotMatch(JSON.stringify([stats, logs, store.listEvents(id)]), /DO_NOT_LOG|fixture@/);
+    assert.equal(store.getJob(id)?.status, "queued");
+    db.close();
+  }
+});

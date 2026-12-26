@@ -1829,3 +1829,23 @@ test("mergeCloudSnapshot applies cloud purge tombstones for sites/playbooks/reci
   assert.equal(store.tags.siteTags("blog.example.com").some((t) => t.name === "恶意垃圾词"), false, "恶意站点标签应被删除");
   assert.equal(store.tags.listTags().some((t) => t.name === "恶意垃圾词"), false, "孤立恶意词典标签应被删除");
 });
+
+
+test("批次包含完整 ID 清单，任务摘要保留目标快照和来源类型，查询不会改变领取顺序", () => {
+  const { store, db } = setup();
+  const target = "https://zeta.example/first";
+  store.applySiteReport("blog.example.com", { linkType: "博客评论", status: "workable" });
+  const first = store.createBatch({ name: "first", kind: "publish", hosts: ["blog.example.com"], projectIds: ["p1"], campaignGoal: { targetUrl: target } });
+  const second = store.createBatch({ name: "second", kind: "publish", hosts: ["dir.example.net"], projectIds: ["p1"] });
+  assert.deepEqual(first.jobIds, store.batchJobIds(first.batch.id));
+  const list = store.listJobs({ jobIds: first.jobIds });
+  assert.equal(list.total, 1);
+  assert.equal(list.records[0].targetUrl, target);
+  assert.equal(list.records[0].linkType, "博客评论外链");
+  assert.equal(store.getJob(first.jobIds[0])?.siteLinkType, "博客评论外链");
+  assert.equal(store.listJobs({ jobIds: [...first.jobIds, ...second.jobIds], pageSize: 1 }).total, 2);
+  store.setBatchStatus(second.batch.id, "paused");
+  assert.deepEqual(store.queueCounts(), { queued: 2, queuedInRunningBatches: 1 });
+  assert.equal(store.claimNextJob()?.id, first.jobIds[0]);
+  db.close();
+});

@@ -22,7 +22,7 @@ const {
   detectCaptchaKindFromFrameUrl,
 } = await import("__IFRAME_PARSER_URL__");
 const { parseCdpSubmitRequests, sanitizeResponsePreview } = await import("__NETWORK_CAPTURE_URL__");
-const { SUPPRESS_PERMISSION_PROMPTS_JS, isPermissionPromptError, reconcileSessionTabs, submissionContextScript } = await import("__EGO_GUARDS_URL__");
+const { SUPPRESS_PERMISSION_PROMPTS_JS, isPermissionPromptError, reconcileSessionTabs, submissionContextScript, probeGoogleSession } = await import("__EGO_GUARDS_URL__");
 const { formatManagedSpaceName, inspectTaskSpaces, closeSpaceSafely } = await import("__WINDOW_REGISTRY_URL__");
 
 const BRIDGE_TOKEN = "__BRIDGE_TOKEN__";
@@ -807,6 +807,7 @@ function getActiveSpaceRecords() {
     map.set(pool.spaceId, {
       spaceId: pool.spaceId,
       sessionId: null,
+      sessionIds: [...pool.tabs.values()].filter(t => t.busy && t.sessionId).map(t => t.sessionId),
       kind: "pool",
       label: `并发池 #${pool.seq}`,
       purpose: `复用标签 ${busyCount}/${pool.tabs.size}`,
@@ -1349,7 +1350,7 @@ async function googleStepEgo(page, email) {
     return { status: "needs_human", reason: "Google 要求重新输入密码。请点击“登录 Google”在 Ego Lite 中登录一次。" };
   }
   if (SIGNED_OUT_URL.test(url) || SIGNED_OUT_TEXT.test(inspect.text) || inspect.hasIdentifier) {
-    return { status: "needs_human", signedOut: true, reason: `Ego Lite 没有登录 Google（页面在要求输入邮箱）。请点击顶部“登录 Google”，用 ${email} 登录一次后再重试。` };
+    return { status: "needs_human", signedOut: true, reason: "专用浏览器没有登录 Google（账号页要求输入邮箱）。请在专用浏览器中登录后再确认。" };
   }
   // 匹配指定邮箱账号
   if (inspect.accounts.some((a) => a.matched)) {
@@ -1364,7 +1365,7 @@ async function googleStepEgo(page, email) {
     return "acted";
   }
   if (inspect.hasEmailInput) {
-    return { status: "needs_human", reason: `Ego Lite 尚未登录 ${email}。请点击“登录 Google”完成一次登录。` };
+    return { status: "needs_human", reason: "Google 要求确认登录账号。请在专用浏览器中完成登录后重试。" };
   }
   if (/choose an account|选择账号|选择帐号/i.test(inspect.text)) {
     // 若只登录了唯一一个 Google 账号，直接选用它，避免因默认邮箱不同而卡死
@@ -1378,7 +1379,9 @@ async function googleStepEgo(page, email) {
       });
       return "acted";
     }
-    return { status: "needs_human", reason: `Google 账号列表中没有 ${email}` };
+    return { status: "needs_human", reason: email
+      ? "Google 账号列表中没有指定账号。请检查 PUBLISH_ACCOUNT_EMAIL 或在专用浏览器登录对应账号。"
+      : "Google 无法自动确定登录账号。请在专用浏览器确认账号，或设置 PUBLISH_ACCOUNT_EMAIL 后重试。" };
   }
   if (SENSITIVE_SCOPE.test(inspect.text) && /(wants|would like) (access|to access)|想要访问|请求访问/i.test(inspect.text)) {
     await page.evaluate(() => {
@@ -1406,45 +1409,6 @@ const handlers = {
     return { ok: true };
   },
 
-  async hasGoogleSession() {
-    // 复用已有会话中的任意页面，没有则临时建一个轻量空间读取 Cookie 后立刻关闭
-    let tempTask = null;
-    try {
-      let page = null;
-      const existing = [...sessions.values()][0];
-      if (existing) {
-        page = activePage(existing);
-      } else {
-        tempTask = await createManagedTaskSpace("probe", "Cookie", ++ephemeralSeq);
-        ephemeralSpaces.set(tempTask.spaceId, {
-          spaceId: tempTask.spaceId,
-          kind: "probe",
-          label: "Cookie",
-          purpose: "检测 Google 登录态",
-          createdAt: Date.now(),
-          task: tempTask,
-        });
-        page = tempTask.page("p1");
-      }
-      const { cookies = [] } = await page.cdp("Network.getAllCookies");
-      const nowSec = Date.now() / 1000;
-      const authNames = new Set(["SID", "__Secure-1PSID", "__Secure-3PSID", "SAPISID", "__Secure-1PAPISID"]);
-      const loggedIn = cookies.some((c) =>
-        String(c.domain || "").includes("google.com") &&
-        authNames.has(c.name) &&
-        (!c.expires || c.expires < 0 || c.expires > nowSec)
-      );
-      return { loggedIn };
-    } catch {
-      return { loggedIn: false };
-    } finally {
-      if (tempTask) {
-        ephemeralSpaces.delete(tempTask.spaceId);
-        await closeSpaceById(tempTask.spaceId, tempTask).catch(() => undefined);
-      }
-    }
-  },
-
   async checkGoogleSession() {
     const probe = await createManagedTaskSpace("probe", "Google", ++ephemeralSeq);
     ephemeralSpaces.set(probe.spaceId, {
@@ -1456,12 +1420,7 @@ const handlers = {
       task: probe,
     });
     try {
-      const page = probe.page("p1");
-      await page.goto("https://myaccount.google.com/", { waitUntil: "domcontentloaded", timeout: 30_000 });
-      await page.waitForTimeout(1500);
-      const url = await page.url().catch(() => "");
-      const signedIn = normalizeHostname(url) === "myaccount.google.com";
-      return { state: signedIn ? "ok" : "signed_out" };
+      return { state: await probeGoogleSession(probe.page("p1")) };
     } finally {
       ephemeralSpaces.delete(probe.spaceId);
       await closeSpaceById(probe.spaceId, probe).catch(() => undefined);
@@ -1497,7 +1456,7 @@ const handlers = {
       manualLoginSpace = null;
       await closeSpaceById(targetId, targetTask).catch(() => undefined);
     }
-    return await handlers.hasGoogleSession();
+    return handlers.checkGoogleSession();
   },
 
   async "session.create"({ label, kind = "task", purpose = null, pooled = false, blockImages = false, fastBlocking = true, pageGuards = true }) {
@@ -2748,7 +2707,7 @@ const handlers = {
           continue;
         }
         if (step !== "waiting") return await leavePopup(step);
-        if (++idle > 10) return await leavePopup({ status: "failed", reason: `Google 页面停留在未识别状态：${(await googlePage.url().catch(() => "")).slice(0, 120)}` });
+        if (++idle > 10) return await leavePopup({ status: "failed", reason: "未能识别 Google 授权页面，请在专用浏览器检查账号状态。" });
         await googlePage.waitForTimeout(1000).catch(() => undefined);
         continue;
       }
@@ -2780,7 +2739,7 @@ const handlers = {
     await syncTabs(s);
     if (s.pages.has(homeNum)) s.activeNum = homeNum;
     await settlePage(activePage(s), 2500);
-    return { status: "ok", detail: `已通过 Google 账号 ${email} 授权，执行了 ${actions} 个步骤` };
+    return { status: "ok", detail: `已完成 Google 授权，执行了 ${actions} 个步骤` };
   },
 
   async "session.searchGmail"({ sessionId, query, attempts = 5, maxMessages = 3 }) {

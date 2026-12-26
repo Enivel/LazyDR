@@ -56,7 +56,7 @@ export function useRunnerController(version: number, onChanged: () => void, enab
   const deviceState = !cloud ? "local" : !runner || health.error ? "unknown" : runner.browser.launched ? "online" : "offline";
   const googleState = runner?.browser.manualLogin
     ? "manual"
-    : runner?.pausedKind === "google" || runner?.browser.googleSession === "signed_out"
+    : (cloud && runner?.pausedKind === "google") || runner?.browser.googleSession === "signed_out"
       ? "signed_out"
       : !health.error && (!cloud || deviceState === "online") && runner?.browser.googleSession === "ok" ? "ok" : "unknown";
 
@@ -128,7 +128,7 @@ export function useRunnerController(version: number, onChanged: () => void, enab
   const toggleRunner = (enabled?: boolean) => runAction(async () => {
     const next = enabled ?? !runner?.enabled;
     if (next) {
-      // 本地健康接口不含排队总数。只在手动恢复前读取，避免在后台反复查队列。
+      // 新版健康接口返回全库排队数。旧服务缺少该字段时仅在手动恢复前补查。
       const queued = runner?.queued ?? await api<Page<Job>>("jobs?status=queued&pageSize=1")
         .then((result) => result.total).catch(() => undefined);
       const summary = queued == null ? "当前排队数量未知" : `当前共 ${queued} 条排队任务`;
@@ -155,6 +155,12 @@ export function useRunnerController(version: number, onChanged: () => void, enab
     return runAction(() => send("browser/login"), message);
   };
 
+  const checkGoogleLogin = () => runAction(async () => {
+    const { googleSession } = await send<{ googleSession: "ok" | "signed_out" | "unknown" }>("browser/check-google");
+    if (googleSession === "unknown") setError("暂时无法确认 Google 登录。请检查网络和账号验证后重试。");
+    else showNotice(googleSession === "ok" ? "已确认 Google 登录。调度设置保持不变。" : "Google 账号页要求登录，请在 Ego 中登录。");
+  });
+
   const confirmGoogleLogin = async () => {
     if (cloud) {
       if (runner?.pausedKind === "google") await toggleRunner(true);
@@ -164,9 +170,11 @@ export function useRunnerController(version: number, onChanged: () => void, enab
     setBusy(true);
     setError(null);
     try {
-      const result = await send<{ loggedIn: boolean; resumed: boolean; requeued: number }>("browser/login-done");
+      const result = await send<{ loggedIn: boolean; resumed: boolean; requeued: number; googleSession?: string }>("browser/login-done");
       if (result.loggedIn) {
         showNotice(`已确认 Google 登录${result.resumed ? "，已恢复所有项目的任务调度" : ""}${result.requeued ? `（${result.requeued} 个任务重新排队）` : ""}。`);
+      } else if (result.googleSession === "unknown") {
+        setError("暂时无法确认 Google 登录。请检查网络和账号验证，调度没有恢复。");
       } else {
         setError("没有检测到 Google 登录。请再点「登录 Google」，在弹出的窗口里完整登录（看到自己的账号头像），然后再点「我已登录，确认并恢复全部项目」。");
       }
@@ -203,6 +211,7 @@ export function useRunnerController(version: number, onChanged: () => void, enab
     toggleRunner,
     openGoogleLogin,
     confirmGoogleLogin,
+    checkGoogleLogin,
     notifyChanged: onChanged,
   };
 }
@@ -213,6 +222,7 @@ function runnerLabel(ctrl: RunnerController, compact = false) {
   const { runner, deviceState, googleState } = ctrl;
   if (!runner) return ctrl.error ? "状态未知" : "连接中…";
   if (runner.browser.manualLogin) return "等待登录";
+  if (runner.pausedKind === "google" && googleState === "unknown") return "登录待确认";
   if (runner.pausedKind === "google") return compact ? "需登录" : "需登录 Google";
   if (deviceState === "offline") return "设备离线";
   if (deviceState === "unknown") return compact ? "状态未知" : "设备状态未知";
@@ -835,6 +845,11 @@ export function RunnerStatusPill({
             </div>
           </div>
           <DropdownMenuSeparator />
+          {!ctrl.cloud && runner && !runner.browser.manualLogin && (
+            <DropdownMenuItem disabled={ctrl.busy} className="cursor-pointer gap-2 px-2.5 py-2" onClick={() => void ctrl.checkGoogleLogin()}>
+              <KeyRound />检查 Google 登录状态
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem className="cursor-pointer gap-2 px-2.5 py-2" onClick={() => setJobsOpen(true)}>
             <ListChecks />查看任务列表
           </DropdownMenuItem>
@@ -1007,7 +1022,10 @@ export function RunnerGlobalBanners({
   const runner = ctrl.runner;
   const offline = ctrl.deviceState === "offline";
   const showPause = runner?.pausedReason && !(runner.pausedKind === "google" && runner.browser.manualLogin) && !(runner.pausedKind === "bridge_offline" && offline);
+  const dfs = ctrl.cloud ? undefined : ctrl.health?.dataForSeo;
+  const dfsWarning = dfs && ["cli_missing", "cli_unverified", "manual_missing", "invalid"].includes(dfs.state);
   const hasBanner =
+    dfsWarning ||
     (offline && !hideDeviceNotice) ||
     Boolean(runner?.browser.manualLogin) ||
     Boolean(showPause) ||
@@ -1048,7 +1066,7 @@ export function RunnerGlobalBanners({
               <TriangleAlert />
               <AlertTitle>
                 {runner.pausedKind === "google"
-                  ? "已暂停：需要登录 Google"
+                  ? (ctrl.googleState === "unknown" ? "已暂停，Google 登录状态待确认" : "已暂停：需要登录 Google")
                   : runner.pausedKind === "auth"
                     ? "已自动暂停：模型 API Key 无效（401）"
                     : runner.pausedKind === "balance"
@@ -1113,6 +1131,13 @@ export function RunnerGlobalBanners({
             </Alert>
           )}
 
+          {dfsWarning && (
+            <Alert>
+              <TriangleAlert />
+              <AlertTitle>请检查本机 DataForSEO 设置</AlertTitle>
+              <AlertDescription>{dfs.message}</AlertDescription>
+            </Alert>
+          )}
           <ErrorNotice message={ctrl.error} />
         </div>
       )}

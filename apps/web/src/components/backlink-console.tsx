@@ -233,7 +233,7 @@ export function BacklinkConsole({ localAdmin }: { localAdmin: boolean }) {
   // 配置摘要仅在设置菜单内展示。
   const runner = ctrl.runner;
   const zombieSpaces = runner?.browser.spaces?.zombie ?? 0;
-  const googleSignedOut = runner?.pausedKind === "google" || runner?.browser.googleSession === "signed_out";
+  const googleSignedOut = ctrl.googleState === "signed_out";
   const settingsBadge: { text: string; tone: "default" | "destructive" | "amber" } | null = ctrl.health?.model.unrestricted
     ? { text: "无限制", tone: "destructive" }
     : googleSignedOut

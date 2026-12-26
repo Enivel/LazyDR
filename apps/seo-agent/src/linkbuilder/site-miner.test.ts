@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CloudSyncClient, type CloudEnrichedSitePayload } from "./cloud-sync.js";
 import { dataForSeo } from "./dataforseo.js";
-import { applyPrescreenToSite, type PrescreenResult } from "./prescreen.js";
+import { applyPrescreenToSite, prescreenQueue, type PrescreenResult } from "./prescreen.js";
 import { setup } from "./test-helpers.js";
 import {
   enrichAndPublishMinedSites,
@@ -38,7 +38,9 @@ test("extractCleanSeedsFromMarkdown keeps independent tools and filters giants, 
   assert.deepEqual(domains, ["fastino.ai", "mindstudio.ai", "opencode.ai"]);
 });
 
-test("SiteBacklinkMiner runs 3-step pipeline and promotes only intersection referrers meeting minSeedCount and minAS", async () => {
+test("SiteBacklinkMiner runs 3-step pipeline and promotes only intersection referrers meeting minSeedCount and minAS", async (t) => {
+  // 单机模式会排入后台验活队列，这里只验证入队，禁止对测试域名发起真实探测。
+  const queue = t.mock.method(prescreenQueue, "enqueue", (_store: unknown, hosts: string[]) => hosts.length);
   const { store } = setup();
   const devtoFetcher: DevtoSeedFetcher = async () => ({
     fetchedArticleIds: [101, 102],
@@ -92,6 +94,7 @@ test("SiteBacklinkMiner runs 3-step pipeline and promotes only intersection refe
   assert.equal(st.daily.sitesPromoted, 1);
   assert.equal(st.stats.promotedTotal, 1);
 
+  assert.deepEqual(queue.mock.calls.map((c) => c.arguments[1]), [["shared-dir.io"]]);
   const promotedSite = store.getSite("shared-dir.io");
   assert.ok(promotedSite);
   assert.equal(promotedSite.attributes.authorityScore, 42);
@@ -181,7 +184,9 @@ test("isBlockedReferrer filters news media, VCs, big tech blogs, and legal/priva
   assert.equal(isBlockedReferrer("ai-directory.io", "https://ai-directory.io/submit"), false);
 });
 
-test("SiteBacklinkMiner screens out giant seeds by AS range and blocks media promotion", async () => {
+test("SiteBacklinkMiner screens out giant seeds by AS range and blocks media promotion", async (t) => {
+  // 单机模式会排入后台验活队列，这里只验证入队，禁止对测试域名发起真实探测。
+  const queue = t.mock.method(prescreenQueue, "enqueue", (_store: unknown, hosts: string[]) => hosts.length);
   const { store } = setup();
   store.upsertMineSeeds([
     { domain: "giant-saas.ai", url: "https://giant-saas.ai/", source: "manual" },
@@ -244,6 +249,7 @@ test("SiteBacklinkMiner screens out giant seeds by AS range and blocks media pro
   await miner.idle();
 
   assert.deepEqual(minedSeeds.sort(), ["indie-one.ai", "indie-two.ai"]);
+  assert.deepEqual(queue.mock.calls.map((c) => c.arguments[1]), [["good-dir.io"]]);
   assert.ok(store.getSite("good-dir.io"));
   assert.equal(store.getSite("theguardian.com"), null);
 });

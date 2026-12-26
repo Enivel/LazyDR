@@ -952,3 +952,70 @@ test("同一站点跨 3 个不同项目命中 topic_mismatch 且无历史成功�
   assert.notEqual(store.getSite("worked.example.org")?.status, "unsupported", "site with historical live link must not be auto-isolated");
   db.close();
 });
+
+
+test("无人值守覆盖 Google 账号不匹配、直接结束和人工登录请求，只影响当前任务", async () => {
+  for (const mode of ["auto", "supervised", "intent", "finish", "request", "click", "replay", "signed-out"]) {
+    const { store, db } = setup();
+    store.createBatch({ name: "handoff", kind: "publish", hosts: ["blog.example.com"], projectIds: ["p1"], skipHuman: mode !== "supervised" });
+    const job = store.claimNextJob()!;
+    const name = mode === "click" ? "Sign in" : "Continue with Google";
+    let clicks = 0;
+    let authCalls = 0;
+    if (mode === "replay") {
+      store.saveRecipe(job.sourceHost, {
+        sourceJobId: "fixture", startUrl: job.entryUrl,
+        steps: [
+          { op: "google_login", target: { tag: "button", type: "button", name, nth: 0 } },
+          { op: "type", target: { tag: "input", type: "text", name: "Comment", nth: 0 }, slot: "content", contentKey: "c1" },
+        ],
+      });
+    }
+    const session = createFakeSession({
+      url: job.entryUrl,
+      elements: [{ ref: "e1", tag: "button", type: "button", name, value: "" }],
+      getPageText: () => "Sign in",
+      onClick: () => { clicks++; },
+    });
+    if (mode === "click") session.currentUrl = async () => clicks ? "https://accounts.google.com/fixture" : job.entryUrl;
+    session.googleSignIn = async () => {
+      authCalls++;
+      if (mode === "intent") store.markSubmissionIntent(job.id);
+      return { status: "needs_human", signedOut: mode === "signed-out", reason: "Google 账号列表中没有 fixture@example.test" };
+    };
+    const execute = () => runJob(store, job, { cancelled: () => false }, {
+      newSession: async () => session,
+      waitForHuman: () => { throw new Error("unexpected park"); },
+      model: mode === "replay"
+        ? async () => ({ texts: [{ key: "c1", text: "Synthetic comment for the fixture.", anchorText: "Example" }] })
+        : scripted([() => {
+            if (mode === "finish") return { type: "finish", outcome: "needs_human", reason: "Google 账号列表中没有 " };
+            if (mode === "request") return { type: "request_human", kind: "login", instruction: "登录 Google fixture@example.test" };
+            if (mode === "click") return { type: "click", ref: "e1", purpose: "normal" };
+            return { type: "google_login", ref: "e1" };
+          }]),
+    });
+    if (mode === "signed-out") {
+      const { GoogleSignedOutError } = await import("./google-auth.js");
+      await assert.rejects(execute(), GoogleSignedOutError);
+      assert.equal(store.getJob(job.id)?.status, "running");
+    } else {
+      await execute();
+      const updated = store.getJob(job.id)!;
+      assert.equal(updated.status, mode === "supervised" ? "needs_human" : mode === "intent" ? "uncertain" : "blocked", mode + updated.reason);
+      assert.match(updated.reason ?? "", /指定账号/, mode);
+      assert.doesNotMatch(updated.reason ?? "", /fixture@|没有\s*$/);
+      if (mode === "click" || mode === "replay") {
+        assert.equal(clicks, mode === "click" ? 1 : 0);
+        assert.equal(authCalls, 1);
+        const events = store.listEvents(job.id).map(event => event.message).join("\n");
+        if (mode === "replay") assert.match(events, /回放 1\/2/);
+        assert.doesNotMatch(events, /fixture@example\.test/);
+      }
+      if (mode !== "supervised") assert.equal(updated.blockCode, "login_failed", mode);
+      if (mode === "intent") assert.ok(updated.submissionIntentAt && updated.nextCheckAt);
+      assert.notEqual(store.getSite(job.sourceHost)?.status, "blocked");
+    }
+    db.close();
+  }
+});

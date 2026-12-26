@@ -156,6 +156,9 @@ const server = createServer(async (request, response) => {
       writeJson(response, 200, {
         ok: true,
         service: "seo-agent",
+        mode: "local",
+        localInstance: process.env.LAZYDR_LOCAL_INSTANCE ?? null,
+        webPort: Number(process.env.SEO_LOCAL_WEB_PORT ?? 3100),
         workflows: ["backlink-outreach"],
       });
       return;

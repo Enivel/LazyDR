@@ -321,3 +321,50 @@ export function submissionContextScript({ ref, key } = {}) {
     return result;
   })()`;
 }
+
+
+// 只在页面内判断可见结构。账号、页面内容、地址参数和登录凭据都不返回给控制进程。
+const ACCOUNT_PAGE_STATE = String.raw`(() => {
+  if (location.protocol !== "https:" || location.port || document.readyState === "loading") return "unknown";
+  const visible = (selector, matches = () => true) => Array.from(document.querySelectorAll(selector)).some(el => {
+    if (!matches(el)) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1 || getComputedStyle(el).visibility !== "visible") return false;
+    for (let parent = el; parent; parent = parent.parentElement) {
+      if (parent.hidden || parent.getAttribute("aria-hidden") === "true" || Number(getComputedStyle(parent).opacity) === 0) return false;
+    }
+    return true;
+  });
+  if (location.hostname === "accounts.google.com") {
+    // 选账号、密码、二步验证、授权和异常页面都不能代表退出。
+    if (!/^\/(?:v\d+\/)?signin\/(?:v\d+\/)?identifier\/?$/i.test(location.pathname)) return "unknown";
+    if (visible('input[type=password],input[autocomplete="one-time-code"],[data-identifier],[data-email]')) return "unknown";
+    return visible('input#identifierId,input[name=identifier],input[name=Email],input[type=email]') ? "signed_out" : "unknown";
+  }
+  if (location.hostname !== "myaccount.google.com" || !document.body || /^\/intro(?:\/|$)/.test(location.pathname) ||
+      visible('input[type=password],input[type=email]')) return "unknown";
+  const accountLink = pattern => visible("a[href]", a => a.origin === "https://accounts.google.com" && pattern.test(a.pathname));
+  if (accountLink(/\/(?:ServiceLogin|signin)(?:\/|$)/i)) return "unknown";
+  const profile = accountLink(/^\/(?:SignOutOptions|Logout)\/?$/);
+  const section = pattern => visible("a[href]", a => a.origin === location.origin && pattern.test(a.pathname));
+  const personal = section(/^\/(?:u\/\d+\/)?personal-info\/?$/);
+  const security = section(/^\/(?:u\/\d+\/)?(?:security|data-and-privacy)\/?$/);
+  return profile || (personal && security) ? "ok" : "unknown";
+})()`;
+
+/** Ego 与本地浏览器共用同一个临时页面探测。禁止把传输失败解释成已登录或已退出。 */
+export async function probeGoogleSession(page) {
+  try {
+    const response = await page.goto("https://myaccount.google.com/", { waitUntil: "domcontentloaded", timeout: 30_000 });
+    const status = typeof response?.status === "function" ? response.status() : response?.status;
+    if (typeof status === "number" && (status < 200 || status >= 300)) return "unknown";
+    await page.waitForTimeout(1500);
+    const state = await page.evaluate(ACCOUNT_PAGE_STATE);
+    if (state !== "ok" && state !== "signed_out") return "unknown";
+    // 二次确认，避免中间页还在跳转时恢复队列。
+    await page.waitForTimeout(250);
+    return await page.evaluate(ACCOUNT_PAGE_STATE) === state ? state : "unknown";
+  } catch {
+    return "unknown";
+  }
+}

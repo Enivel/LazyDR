@@ -345,6 +345,20 @@ export function createTaskIdentity(savedNote?: string | null): { email: string; 
 
 export const HUMAN_KINDS = ["captcha", "cloudflare", "phone", "email_code", "login", "other"] as const;
 export type HumanKind = (typeof HUMAN_KINDS)[number];
+// 人工交接原因会进入任务记录和流程笔记，避免保存账号、一次性凭据及带查询参数的链接。
+function humanReason(reason: string): string {
+  const text = reason.trim();
+  if (/^Google 账号列表中没有(?:\s|$)/i.test(text)) {
+    return "Google 账号列表中没有指定账号。请检查 PUBLISH_ACCOUNT_EMAIL 或在专用浏览器确认账号。";
+  }
+  return text
+    .replace(/https?:\/\/[^\s，。]+/gi, "相关页面")
+    .replace(/[\w.+-]+@[\w.-]+\.[\w-]+/g, "指定账号")
+    .replace(/(?:bearer\s+|(?:token|password|api[_-]?key|密码|验证码|动态码|otp)\s*(?:[:=：]|是|为)\s*)[^\s，。]+/gi, "已隐藏凭据")
+    .replace(/(?:\+?\d[-\s()]*){7,15}|\b\d{4,6}\b/g, "已隐藏号码")
+    || "需要在专用浏览器完成人工验证。";
+}
+
 const HUMAN_BLOCK: Record<HumanKind, BlockCode> = { captcha: "captcha_unsolvable", cloudflare: "captcha_unsolvable", phone: "other", email_code: "email_verification_timeout", login: "login_failed", other: "other" };
 const blockCode = z.enum(Object.keys(BLOCK_CODES) as [BlockCode, ...BlockCode[]]);
 // Attribute facts are best-effort: an invalid value is dropped instead of failing the whole finish step.
@@ -424,7 +438,7 @@ const actionSchema = z.discriminatedUnion("type", [
   }),
 ]);
 type Action = z.infer<typeof actionSchema>;
-type Finish = Extract<Action, { type: "finish" }>;
+type Finish = Extract<Action, { type: "finish" }> & { skippedHuman?: boolean };
 
 const ACTION_TYPES = new Set([
   "click", "type", "paste_link", "fill_article_title", "fill_article_body", "upload_cover",
@@ -1286,7 +1300,7 @@ export async function runJob(store: LinkStore, job: Job, control: AgentControl, 
     ((domains) =>
       browserManager.newSession(domains, {
         kind: "task",
-        label: domain,
+        label: site.sourceHost,
         purpose: `${kindText} · ${site.sourceHost}`,
         pooled: Boolean(deps.pooled),
         blockImages: allowImageBlock,
@@ -2269,7 +2283,7 @@ export async function runJob(store: LinkStore, job: Job, control: AgentControl, 
             if (skipHuman) {
               const skipReason = `无人值守模式：${captchaHit.label} 图片点选挑战${tried}，停止自动尝试并标记跳过`;
               log(`${describe(batchActions[0], snapshot)} → ${skipReason}`, "warn");
-              finish = { type: "finish", outcome: "blocked", blockCode: "captcha_unsolvable", reason: skipReason };
+              finish = { type: "finish", outcome: "blocked", blockCode: "captcha_unsolvable", reason: skipReason, skippedHuman: true };
               break;
             }
             log(`${captchaHit.label} 图片点选挑战${tried}，转入 request_human 共享实时窗口`, "warn");
@@ -2286,7 +2300,7 @@ export async function runJob(store: LinkStore, job: Job, control: AgentControl, 
                 type: "finish",
                 outcome: "blocked",
                 blockCode: "captcha_unsolvable",
-                reason: skipReason,
+                reason: skipReason, skippedHuman: true,
               };
               break;
             }
@@ -2505,8 +2519,9 @@ export async function runJob(store: LinkStore, job: Job, control: AgentControl, 
           }
           // 无人值守模式：不挂起页面等待人工，直接按对应原因码跳过该站点。
           if (skipHuman) {
-            log(`无人值守模式自动跳过（${action.kind}）：${action.instruction}`, "warn");
-            finish = { type: "finish", outcome: "blocked", blockCode: HUMAN_BLOCK[action.kind], reason: `无人值守模式自动跳过（需要人工处理）：${action.instruction}` };
+            const reason = humanReason(action.instruction);
+            log(`无人值守模式自动跳过（${action.kind}）：${reason}`, "warn");
+            finish = { type: "finish", outcome: "blocked", blockCode: HUMAN_BLOCK[action.kind], skippedHuman: true, reason: `无人值守模式自动跳过（需要人工处理）：${reason}` };
             break;
           }
           // 值守台：配了 ONCALL_URL 才走这一层。对任务而言它只是"通知值班同事来处理"，
@@ -4061,7 +4076,7 @@ async function execute(action: Exclude<Action, Finish>, ctx: ExecContext): Promi
         const auth = await session.googleSignIn(accountEmail());
         if (auth.status === "needs_human" && auth.signedOut) {
           browserManager.setGoogleSession("signed_out");
-          throw new GoogleSignedOutError(auth.reason);
+          throw new GoogleSignedOutError(humanReason(auth.reason));
         }
         if (auth.status === "ok") {
           ctx.countGoogleAttempt();
@@ -4070,7 +4085,7 @@ async function execute(action: Exclude<Action, Finish>, ctx: ExecContext): Promi
           store.saveAccount(site.entryUrl, { email: accountEmail(), method: "google", status: "verified", passwordCipher: null, note: "自动接管 Google OAuth 登录" });
           return `已自动接管 Google 授权并完成登录（${auth.detail}，0 额外模型调用）；当前 ${(await session.currentUrl()).slice(0, 120)}`;
         }
-        if (auth.status === "needs_human") return `STOP:|needs_human||${auth.reason}`;
+        if (auth.status === "needs_human") return `STOP:|needs_human||${humanReason(auth.reason)}`;
         if (auth.status === "blocked") return `STOP:|blocked|${auth.blockCode ?? "login_failed"}|${auth.reason}`;
         ctx.countGoogleAttempt();
         ctx.countGoogleFail();
@@ -4497,7 +4512,7 @@ async function execute(action: Exclude<Action, Finish>, ctx: ExecContext): Promi
       const result = await session.googleSignIn(accountEmail(), resolvedRef);
       if (result.status === "needs_human" && result.signedOut) {
         browserManager.setGoogleSession("signed_out");
-        throw new GoogleSignedOutError(result.reason);
+        throw new GoogleSignedOutError(humanReason(result.reason));
       }
       if (result.status === "ok") {
         ctx.countGoogleAttempt();
@@ -4506,7 +4521,7 @@ async function execute(action: Exclude<Action, Finish>, ctx: ExecContext): Promi
         store.saveAccount(site.entryUrl, { email: accountEmail(), method: "google", status: "verified", passwordCipher: null });
         return `${result.detail}；当前 ${(await session.currentUrl()).slice(0, 120)}`;
       }
-      if (result.status === "needs_human") return `STOP:|needs_human||${result.reason}`;
+      if (result.status === "needs_human") return `STOP:|needs_human||${humanReason(result.reason)}`;
       if (result.status === "blocked") return `STOP:|blocked|${result.blockCode ?? "login_failed"}|${result.reason}`;
       if (!resolvedRef) {
         return "失败：未指定 Google 登录按钮（ref），且当前页面未检测到已弹出的 Google 登录窗口或按钮。请先传入 Google 登录按钮的 ref（或先点击 Log in / Sign up 打开登录弹窗后再调 google_login）。";
@@ -4945,6 +4960,17 @@ async function settle(
   }
   const attributes: SiteAttributes = { ...(finish.attributes ?? {}) };
   const current = store.getJob(job.id)!;
+  // 回放、OAuth 自动接管和模型直接 finish 都可能绕开 request_human。统一在落库前收口。
+  const unattended = job.content?.skipHuman === true || current.content?.skipHuman === true;
+  const skipHandoff = unattended && finish.outcome === "needs_human";
+  if (finish.outcome === "needs_human") {
+    const reason = humanReason(finish.reason);
+    finish = skipHandoff
+      ? { ...finish, outcome: "blocked", blockCode: /Google|登录|账号|授权/i.test(reason) ? "login_failed" : "other",
+          reason: `无人值守模式自动跳过（需要人工处理）：${reason}` }
+      : { ...finish, reason };
+  }
+  const skippedHuman = unattended && (skipHandoff || finish.skippedHuman === true);
   let code = finish.blockCode ?? (finish.outcome === "blocked" ? "other" : null);
   if (
     finish.outcome === "blocked" &&
@@ -5033,14 +5059,14 @@ async function settle(
     code = "no_entry";
   }
   // Problems that belong to this project (missing data, topic), single article, or step budget exhaustion must not mark the site as blocked.
-  const verifyOnly = Boolean(current.submissionIntentAt && current.content?.verifyOnly && code !== "no_hyperlink");
+  const verifyOnly = Boolean(current.submissionIntentAt && (current.content?.verifyOnly || skippedHuman) && code !== "no_hyperlink");
   const topicSpread =
     finish.outcome === "blocked" && code === "topic_mismatch" && !verifyOnly && job.kind === "publish"
       ? store.countTopicMismatchSpread(site.sourceHost, job.projectId)
       : null;
   const repeatTopicMismatchIsolate = Boolean(topicSpread && topicSpread.mismatchProjects >= 3 && topicSpread.successCount === 0);
   const projectSpecific =
-    verifyOnly || code === "missing_project_field" || code === "listing_draft_conflict" || (code === "topic_mismatch" && !repeatTopicMismatchIsolate) || job.kind === "article" || stepBudgetExhausted || (finish.reason ?? "").startsWith(SUBMIT_REQUEST_FAILED_PREFIX);
+    verifyOnly || skipHandoff || (skippedHuman && code === "login_failed") || code === "missing_project_field" || code === "listing_draft_conflict" || (code === "topic_mismatch" && !repeatTopicMismatchIsolate) || job.kind === "article" || stepBudgetExhausted || (finish.reason ?? "").startsWith(SUBMIT_REQUEST_FAILED_PREFIX);
   const siteStatus = repeatTopicMismatchIsolate
     ? "unsupported"
     : finish.outcome === "blocked" && !projectSpecific

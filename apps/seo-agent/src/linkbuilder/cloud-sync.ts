@@ -4,6 +4,7 @@ import type { Playbook, Site } from "./types.js";
 import type { RecipeStep } from "./replay.js";
 import { CommunityData, type CloudEnrichedSitePayload, type CloudMinerReferrerInput } from "./cloud-privacy.js";
 export type { CloudEnrichedSitePayload, CloudMinerReferrerInput } from "./cloud-privacy.js";
+import { localBinding } from "./device-binding.js";
 import { Vault } from "./vault.js";
 
 /**
@@ -183,7 +184,10 @@ export class CloudSyncClient {
   private cachedMinerStats: { data: CloudMinerStats; fetchedAt: number } | null = null;
   private boundDeviceId: string | null = null;
 
-  constructor(private readonly vault = new Vault()) {}
+  private bindingError: string | null = null;
+  private readonly localFallback = randomBytes(16).toString("hex");
+  private changedDevice = false;
+  constructor(private readonly vault = new Vault(), private readonly binding = localBinding) {}
 
   /** 在任何启动迁移和后台任务之前读取本机偏好，不能依赖已打开的 Web 页面。 */
   bind(store: LinkStore) {
@@ -210,7 +214,53 @@ export class CloudSyncClient {
         if (state === "active") this.installationState = "active";
       } catch { this.installationState = "unreadable"; }
     }
-    this.getNodeId(store);
+    this.bindDevice(store);
+  }
+
+  private bindDevice(store: LinkStore) {
+    this.boundDeviceId = null;
+    this.bindingError = null;
+    this.changedDevice = false;
+    const previous = store.getMeta("cloud_device_binding");
+    const existing = store.getMeta("cloud_node_id");
+    const fixed = process.env.SEO_CLOUD_DEVICE_ID?.trim();
+    const fixedHash = fixed && /^[a-zA-Z0-9._:@-]{3,80}$/.test(fixed) ? createHash("sha256").update(fixed).digest("hex") : "";
+    const oldOverride = store.getMeta("cloud_device_override");
+    try {
+      const local = this.binding();
+      const valid = Boolean(existing && /^[a-zA-Z0-9._:@-]{6,80}$/.test(existing));
+      // 旧库没有归属标记，无法区分原件与副本。仅对可换发的随机身份做一次本机绑定。
+      const changed = !valid || previous !== local;
+      let conflict = store.getMeta("cloud_device_conflict");
+      if (changed && (this.installationState === "revoked" || this.installationState === "unreadable")) {
+        // 禁止借迁移绕过撤销，或在密钥缺失时覆盖库内密文。
+        this.boundDeviceId = existing;
+        this.bindingError = "原安装已撤销或凭据不可读。请核对原备份和本机密钥。";
+        return;
+      }
+      if (changed) {
+        const next = `node_${randomBytes(8).toString("hex")}`;
+        this.changedDevice = Boolean(existing || this.installationToken);
+        // 复制库里的管理端固定 ID 不能沿用到另一台机器。只记摘要，保留管理端配置本身。
+        if (this.changedDevice) conflict = oldOverride || (previous ? null : fixedHash);
+        store.bindCommunityDevice(next, local, this.changedDevice, conflict);
+        this.installationToken = "";
+        this.installationState = "new";
+        this.boundDeviceId = next;
+      } else {
+        this.boundDeviceId = existing;
+      }
+      if (!this.automatic && fixedHash && oldOverride !== fixedHash) {
+        store.setMeta("cloud_device_override", fixedHash, true);
+      }
+      if (!this.automatic && fixedHash && conflict === fixedHash) {
+        this.bindingError = "迁移后请为本机设置独立的 SEO_CLOUD_DEVICE_ID，或取消固定值。";
+      }
+    } catch {
+      // 标记不可写或损坏时保持本地可用，但绝不沿用一个未经确认的远程身份。
+      this.bindingError = "无法确认本机设备标记，请检查本机状态目录的权限。";
+    }
+    if (this.bindingError) this.lastError = this.bindingError;
   }
 
   private resetConnection() {
@@ -241,6 +291,7 @@ export class CloudSyncClient {
     if (store !== this.store) throw new Error("外链库尚未初始化");
     if (token === null && !this.savedToken && !this.unreadableToken) return this.status();
     if (token !== null) {
+      if (this.bindingError) throw new Error(this.bindingError);
       if (!this.enabled) throw new Error("请先开启公共外链库");
       if (this.environmentConfigured) throw new Error("当前由环境变量管理连接");
       if (!/^hubc_[\w-]{38}$/.test(token)) throw new Error("请填写完整的 LazyDR 社区协作令牌");
@@ -263,20 +314,14 @@ export class CloudSyncClient {
     return this.status();
   }
 
-  /** 获取或生成持久化的设备标识（所有上云写入都会通过 X-Client-Device 携带，供云端归属审计与单设备一键清理）。 */
+  /** 获取已核对本机归属的持久化设备标识（所有上云写入都会通过 X-Client-Device 携带，供云端归属审计与单设备一键清理）。 */
   getNodeId(store: LinkStore): string {
-    const existing = store.getMeta("cloud_node_id");
-    if (existing && /^[a-zA-Z0-9._:@-]{6,80}$/.test(existing)) {
-      this.boundDeviceId = existing;
-      return existing;
-    }
-    const generated = `node_${randomBytes(8).toString("hex")}`;
-    store.setMeta("cloud_node_id", generated, true);
-    this.boundDeviceId = generated;
-    return generated;
+    if (this.store !== store || !this.boundDeviceId || this.bindingError) throw new Error("本机公共库身份未就绪");
+    return this.boundDeviceId;
   }
 
   get deviceId(): string | null {
+    if (this.bindingError) return null;
     if (this.automatic) return this.boundDeviceId;
     const fromEnv = (process.env.SEO_CLOUD_DEVICE_ID ?? "").trim();
     if (fromEnv && /^[a-zA-Z0-9._:@-]{3,80}$/.test(fromEnv)) return fromEnv;
@@ -285,7 +330,8 @@ export class CloudSyncClient {
 
   /** 为项目外链监控反哺生成不可逆脱敏键（mon:<hex>），防止从云端反推用户项目域名。 */
   anonymizeMonitorTarget(store: LinkStore, targetHost: string): string {
-    const nodeId = this.getNodeId(store);
+    // 此键也用于纯本地挖掘。公共库不可用时不阻断本地流程，远端请求仍严格受 configured 约束。
+    const nodeId = store.getMeta("cloud_node_id") || this.localFallback;
     const clean = targetHost.trim().toLowerCase().replace(/^www\./, "");
     const digest = createHash("sha256").update(`${nodeId}:${clean}`).digest("hex").slice(0, 20);
     return `mon:${digest}`;
@@ -316,7 +362,7 @@ export class CloudSyncClient {
 
   /** 首次启动尚无凭据也可拉取。所有贡献仍以登记成功为前提。 */
   get canPull(): boolean {
-    if (!this.store || !this.enabled || this.incompleteEnvironment) return false;
+    if (!this.store || !this.enabled || this.bindingError || this.incompleteEnvironment) return false;
     return this.automatic
       ? this.installationState === "new" || this.installationState === "active"
       : Boolean(this.token);
@@ -335,7 +381,9 @@ export class CloudSyncClient {
     return {
       enabled: this.enabled,
       credentialSource: this.environmentConfigured || this.incompleteEnvironment ? "environment" : this.automatic ? "automatic" : "local",
-      credentialError: this.incompleteEnvironment || (!this.environmentConfigured && this.unreadableToken) ||
+      deviceChanged: this.changedDevice,
+      deviceError: this.bindingError,
+      credentialError: Boolean(this.bindingError) || this.incompleteEnvironment || (!this.environmentConfigured && this.unreadableToken) ||
         (this.automatic && this.installationState === "unreadable"),
       revoked: this.automatic && this.installationState === "revoked",
       readOnly: this.role === "ro",
@@ -347,7 +395,7 @@ export class CloudSyncClient {
       lastPushAt: this.lastPushAt,
       pushCount: this.pushCount,
       lastPullSummary: this.lastPullSummary,
-      lastError: this.lastError,
+      lastError: this.bindingError ?? this.lastError,
     };
   }
 

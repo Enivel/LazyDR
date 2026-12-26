@@ -78,8 +78,10 @@ test("production local entry serves full admin without credentials, and standard
 
   const port = await sparePort();
   const origin = `http://127.0.0.1:${port}`;
+  const localInstance = "00000000-0000-4000-8000-000000000001";
   await start(["runtime/local-server.mjs"], {
     SEO_LOCAL_WEB_PORT: String(port),
+    LAZYDR_LOCAL_INSTANCE: localInstance,
     SEO_LOCAL_AGENT_PORT: String(agent.address().port),
     CF_SAAS_API_URL: `http://127.0.0.1:${cloud.address().port}`,
   }, port);
@@ -96,7 +98,7 @@ test("production local entry serves full admin without credentials, and standard
   } });
   assert.equal(externalFrame.status, 403);
   const me = await call(port, "/api/auth/me");
-  assert.deepEqual(JSON.parse(me.text), { mode: "local", role: "admin", isAdmin: true, authenticated: false, tenant: null });
+  assert.deepEqual(JSON.parse(me.text), { mode: "local", role: "admin", isAdmin: true, authenticated: false, tenant: null, agentPort: agent.address().port, localInstance });
   assert.equal(me.headers["set-cookie"], undefined);
   assert.equal((await call(port, "/login?returnTo=https://elsewhere.example")).headers.location, "/");
   assert.equal((await call(port, "/api/auth/google/start")).status, 404);
@@ -116,11 +118,15 @@ test("production local entry serves full admin without credentials, and standard
   assert.equal(prompt.serverOrigin, origin);
   assert.ok(prompt.prompt.includes(`${origin}/skill.md`));
   assert.match(prompt.prompt, /无需登录/);
+  assert.ok(prompt.prompt.indexOf("/api/auth/me") > 0 && prompt.prompt.indexOf("/api/auth/me") < prompt.prompt.indexOf("/skill.md"));
+  assert.match(prompt.prompt, /seo-tools stdio MCP/);
   const alt = JSON.parse((await call(port, "/api/bridge/setup-prompt", { headers: { host: `localhost:${port}` } })).text);
   assert.equal(alt.serverOrigin, `http://localhost:${port}`);
   const skill = await call(port, "/skill.md");
   assert.match(skill.headers["content-type"], /^text\/markdown/);
   assert.ok(skill.text.includes(`${origin}/api/publish/projects`));
+  assert.ok(skill.text.includes(`http://127.0.0.1:${agent.address().port}`));
+  assert.equal((await call(port, "/setup.md")).text, skill.text);
   assert.doesNotMatch(skill.text, /Bearer |ebk_|mcp_|\/api\/auth\/device\//);
   assert.equal((await call(port, "/api/publish/projects", {
     method: "POST", headers: { origin, "sec-fetch-site": "same-origin", "content-type": "application/json" }, body: "{}",

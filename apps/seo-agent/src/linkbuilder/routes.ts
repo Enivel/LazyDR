@@ -19,6 +19,7 @@ import { dataForSeo } from "./dataforseo.js";
 import { DataForSeoError } from "./dataforseo-budget.js";
 import { projectBacklinkMonitor } from "./project-backlink-monitor.js";
 import { generateProjectProfile } from "./profile.js";
+import type { EgoSpaceInfo } from "./ego-window-registry.mjs";
 import { HumanSessionConflict, linkRunner } from "./runner.js";
 import { allocateMixQuotas } from "./store.js";
 import { handleTagRoute } from "./tag-routes.js";
@@ -207,10 +208,14 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       return true;
     }
 
+    if (method === "GET" && resource === "runner" && id === "status" && segments.length === 2) {
+      return reply(response, 200, { ...linkRunner.status(), ...store.queueCounts() }), true;
+    }
     if (method === "GET" && resource === "health") {
       return reply(response, 200, {
         model: await modelInfo(),
-        runner: linkRunner.status(),
+        dataForSeo: dataForSeo.readiness(store),
+        runner: { ...linkRunner.status(), ...store.queueCounts() },
         storage: seoDb.storageStats(),
         httpTemplates: store.listHttpTemplateStats(),
         prescreen: prescreenQueue.status(),
@@ -482,7 +487,7 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       const { enabled } = z.object({ enabled: z.boolean() }).parse(await body());
       // Resuming from a "Google signed out" pause only makes sense once a session exists; otherwise the next job would pause it again.
       if (enabled && linkRunner.status().pausedKind === "google") {
-        const result = await linkRunner.afterGoogleLogin(await browserManager.hasGoogleSession());
+        const result = await linkRunner.afterGoogleLogin(await browserManager.checkGoogleSession());
         return reply(response, 200, { ...result, ...linkRunner.status() }), true;
       }
       return reply(response, 200, linkRunner.setEnabled(enabled)), true;
@@ -495,9 +500,14 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       }).parse(await body());
       return reply(response, 200, linkRunner.setChannelConfig(input)), true;
     }
+    if (method === "POST" && resource === "browser" && id === "check-google") {
+      if (browserManager.status().manualLogin) throw new Error("请先完成正在进行的手动登录");
+      const googleSession = await browserManager.checkGoogleSession();
+      return reply(response, 200, { googleSession }), true;
+    }
     if (method === "POST" && resource === "browser" && id === "login-done") {
       const status = await browserManager.finishManualLogin();
-      return reply(response, 200, { ...status, ...(await linkRunner.afterGoogleLogin(status.loggedIn)) }), true;
+      return reply(response, 200, { ...status, ...(await linkRunner.afterGoogleLogin(status.googleSession)) }), true;
     }
     if (method === "POST" && resource === "browser" && id === "login") {
       if (linkRunner.status().running.length) throw new Error("有任务正在运行，请先暂停执行并等待当前任务结束");
@@ -505,17 +515,8 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       return reply(response, 200, browserManager.status()), true;
     }
     if (resource === "browser" && id === "spaces") {
-      const enrich = <T extends { spaces: Array<{ spaceId: number; sessionId: string | null }> }>(view: T) => ({
-        ...view,
-        spaces: view.spaces.map((item) => {
-          const job = linkRunner.findJobForSpace(item.sessionId, item.spaceId);
-          return {
-            ...item,
-            jobId: job?.jobId ?? null,
-            jobSourceHost: job?.sourceHost ?? null,
-            jobKind: job?.jobKind ?? null,
-          };
-        }),
+      const enrich = <T extends { spaces: EgoSpaceInfo[] }>(view: T) => ({
+        ...view, spaces: view.spaces.map(item => linkRunner.describeSpace(item)),
       });
       if (method === "GET" && !action) {
         if (!browserManager.supportsSpaceManagement) {
@@ -994,6 +995,11 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
     }
 
     if (resource === "batches") {
+      if (method === "GET" && id && segments.length === 2) {
+        const batch = store.getBatch(id);
+        if (!batch) return reply(response, 404, { error: "批次不存在" }), true;
+        return reply(response, 200, { ...batch, jobIds: store.batchJobIds(id) }), true;
+      }
       if (method === "GET" && !id) {
         const projectId = url.searchParams.get("projectId") || undefined;
         return reply(response, 200, store.listBatches(50, projectId)), true;
@@ -1106,6 +1112,7 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       const rawTz = url.searchParams.get("tzOffsetMinutes");
       const tzOffsetMinutes = rawTz != null && Number.isFinite(Number(rawTz)) ? Number(rawTz) : undefined;
       const jobQuery = {
+        jobIds: z.array(z.string().trim().min(1).max(128)).max(200).parse(url.searchParams.getAll("jobId")),
         search: url.searchParams.get("search") ?? undefined,
         statuses: list(url, "status"),
         kinds: list(url, "kind"),

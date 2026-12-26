@@ -17,7 +17,7 @@ export function resolveProjectPromptEnvironment(payload, { local, currentOrigin,
   if (local) {
     const serverOrigin = origin(payload?.serverOrigin, "http:");
     if (payload?.mode !== "local" || !serverOrigin || serverOrigin !== currentOrigin ||
-        !["127.0.0.1", "localhost"].includes(new URL(serverOrigin).hostname)) return null;
+        !["127.0.0.1", "localhost"].includes(new URL(serverOrigin).hostname) || Number(new URL(serverOrigin).port) < 1024) return null;
     return { mode: "local", serverOrigin, workspaceOrigin: serverOrigin };
   }
   const serverOrigin = origin(payload?.serverOrigin, "https:");
@@ -36,7 +36,7 @@ export function makeProjectPrompt(env, { kind, projectId }) {
   const local = env.mode === "local";
   const heading = kind === "create" ? "请在 LazyDR 中帮我新建一个外链推广项目。" : "请帮我汇报这个 LazyDR 项目的发布进度，只读，不要改动数据。";
   const connection = local
-    ? `使用这台 Mac 上的本地工作台 ${env.workspaceOrigin}。先读取 ${env.serverOrigin}/skill.md，再用 GET ${env.serverOrigin}/api/auth/me 确认 mode=local、role=admin。后续直接调用上述工作台的 HTTP API，不调用任何已安装的 MCP（旧连接可能指向另一个地址）。本地不用登录或密钥；如果不在这台 Mac 或无法确认，停下告诉我，不要改连云端。`
+    ? `仅在这台电脑上直连本地工作台 ${env.workspaceOrigin}，不跟随重定向。先用 GET ${env.serverOrigin}/api/auth/me 确认 mode=local、role=admin、isAdmin=true、authenticated=false、tenant=null，再读取同源 ${env.serverOrigin}/skill.md。优先用同源 HTTP API，只有已核实来自本仓库、端口匹配的本机 seo-tools stdio MCP 才能使用。地址或身份不符就停止，不切换到云端，不调用远程或未核实的 MCP。`
     : `使用云端工作台 ${env.workspaceOrigin}，只调用已授权连接到 ${env.mcpUrl} 的 LazyDR MCP。若未连接，请走该地址的官方 OAuth，由我登录。先确认是在我要用的工作台账号下；不能核对地址或账号就停下，不要改连本地、换账号或索取密钥。不需要连接发布浏览器。`;
   const projectLink = `${env.workspaceOrigin}/?tab=publish&view=projects&project=`;
   if (kind === "create") {

@@ -2916,6 +2916,7 @@ export class LinkStore {
     const snapshot = parse<Project | null>(row.project_snapshot_json, null);
     return {
       id: String(row.id), linkRel: str(row.link_rel), siteLinkType: str(row.site_link_type), batchId: String(row.batch_id), kind: row.kind as JobKind, projectId: str(row.project_id),
+      targetUrl: snapshot?.landingPageUrl ?? null, linkType: str(row.site_link_type),
       projectName: snapshot?.name ?? str(row.project_name), sourceHost: String(row.source_host), entryUrl: String(row.entry_url),
       status: row.status as JobStatus, stage: String(row.stage ?? ""), blockCode: str(row.block_code) as BlockCode | null, reason: str(row.reason),
       attempts: Number(row.attempts ?? 0), resultUrl: str(row.result_url), submissionIntentAt: str(row.submission_intent_at),
@@ -2957,7 +2958,8 @@ export class LinkStore {
     return jobs.map((job) => ({ ...job, usage: usageMap.get(job.id) ?? null }));
   }
   getJob(id: string): Job | null {
-    const row = this.one("SELECT * FROM lb_jobs WHERE id = ?", [id]);
+    const row = this.one(`SELECT j.*, s.link_type site_link_type FROM lb_jobs j
+      LEFT JOIN lb_sites s ON s.source_host = j.source_host WHERE j.id = ?`, [id]);
     if (!row) return null;
     return this.attachJobUsage([this.job(row)])[0];
   }
@@ -3017,10 +3019,10 @@ export class LinkStore {
       failed: Number(row?.failed ?? 0),
     };
   }
-  private jobWhere(input: { search?: string; statuses?: string[]; kinds?: string[]; batchId?: string; projectIds?: string[]; sourceHost?: string; attention?: boolean; attentionBucket?: AttentionBucket; posted?: boolean; includeNoHyperlink?: boolean; excludeCancelled?: boolean; excludeBlacklist?: boolean; dateFrom?: string; dateTo?: string; tzOffsetMinutes?: number; linkRels?: string[]; linkTypes?: string[]; trackMode?: JobTrackMode }) {
+  private jobWhere(input: { search?: string; jobIds?: string[]; statuses?: string[]; kinds?: string[]; batchId?: string; projectIds?: string[]; sourceHost?: string; attention?: boolean; attentionBucket?: AttentionBucket; posted?: boolean; includeNoHyperlink?: boolean; excludeCancelled?: boolean; excludeBlacklist?: boolean; dateFrom?: string; dateTo?: string; tzOffsetMinutes?: number; linkRels?: string[]; linkTypes?: string[]; trackMode?: JobTrackMode }) {
     const conditions = ["(j.source_host LIKE ? ESCAPE '\\' OR COALESCE(p.name,'') LIKE ? ESCAPE '\\' OR COALESCE(j.reason,'') LIKE ? ESCAPE '\\' OR COALESCE(j.result_url,'') LIKE ? ESCAPE '\\' OR COALESCE(j.entry_url,'') LIKE ? ESCAPE '\\')"];
     const params: SqlValue[] = [like(input.search), like(input.search), like(input.search), like(input.search), like(input.search)];
-    for (const [values, column] of [[input.statuses, "j.status"], [input.kinds, "j.kind"], [input.projectIds, "j.project_id"]] as const) {
+    for (const [values, column] of [[input.jobIds, "j.id"], [input.statuses, "j.status"], [input.kinds, "j.kind"], [input.projectIds, "j.project_id"]] as const) {
       if (values?.length) { conditions.push(`${column} IN (${placeholders(values)})`); params.push(...values); }
     }
     if (input.excludeCancelled && !input.statuses?.length) conditions.push("j.status != 'cancelled'");
@@ -3089,7 +3091,7 @@ export class LinkStore {
     }
     return { from: `FROM lb_jobs j LEFT JOIN outreach_tasks p ON p.id = j.project_id LEFT JOIN lb_sites s ON s.source_host = j.source_host WHERE ${conditions.join(" AND ")}`, params };
   }
-  listJobs(input: Pagination & { statuses?: string[]; kinds?: string[]; batchId?: string; projectIds?: string[]; sourceHost?: string; attention?: boolean; attentionBucket?: AttentionBucket; posted?: boolean; includeNoHyperlink?: boolean; excludeCancelled?: boolean; excludeBlacklist?: boolean; dateFrom?: string; dateTo?: string; tzOffsetMinutes?: number; linkRels?: string[]; linkTypes?: string[]; trackMode?: JobTrackMode; sort?: "default" | "recent" | "live_recent" | "next_check" } = {}): Page<Job> {
+  listJobs(input: Pagination & { jobIds?: string[]; statuses?: string[]; kinds?: string[]; batchId?: string; projectIds?: string[]; sourceHost?: string; attention?: boolean; attentionBucket?: AttentionBucket; posted?: boolean; includeNoHyperlink?: boolean; excludeCancelled?: boolean; excludeBlacklist?: boolean; dateFrom?: string; dateTo?: string; tzOffsetMinutes?: number; linkRels?: string[]; linkTypes?: string[]; trackMode?: JobTrackMode; sort?: "default" | "recent" | "live_recent" | "next_check" } = {}): Page<Job> {
     const { page, pageSize, offset } = pageParams(input);
     const { from, params } = this.jobWhere(input);
     const effectiveTsSql = "CASE j.status WHEN 'live' THEN COALESCE(j.live_at, j.submitted_at, j.updated_at) WHEN 'submitted' THEN COALESCE(j.submitted_at, j.updated_at) ELSE j.updated_at END";
@@ -3186,6 +3188,14 @@ export class LinkStore {
       ).map((row) => this.batch(row, projectId));
     }
     return this.all("SELECT * FROM lb_batches ORDER BY created_at DESC LIMIT ?", [limit]).map((row) => this.batch(row));
+  }
+  batchJobIds(batchId: string): string[] {
+    return this.all("SELECT id FROM lb_jobs WHERE batch_id = ? ORDER BY created_at, rowid", [batchId]).map(row => String(row.id));
+  }
+  queueCounts() {
+    const row = this.one(`SELECT COUNT(*) AS total, COUNT(CASE WHEN b.status = 'running' THEN 1 END) AS active
+      FROM lb_jobs j LEFT JOIN lb_batches b ON b.id = j.batch_id WHERE j.status = 'queued'`);
+    return { queued: Number(row?.total ?? 0), queuedInRunningBatches: Number(row?.active ?? 0) };
   }
   getBatch(id: string): Batch | null { const row = this.one("SELECT * FROM lb_batches WHERE id = ?", [id]); return row ? this.batch(row) : null; }
   setBatchStatus(id: string, status: Batch["status"]) {
@@ -3348,7 +3358,7 @@ export class LinkStore {
         });
       }
     });
-    return { batch: this.getBatch(batchId)!, created, skipped };
+    return { batch: this.getBatch(batchId)!, jobIds: this.batchJobIds(batchId), created, skipped };
   }
 
   private pickHostsForReplenish(
@@ -5211,6 +5221,15 @@ export class LinkStore {
   getMeta(key: string): string | null {
     const row = this.one("SELECT value FROM lb_meta WHERE key = ?", [key]);
     return row ? String(row.value) : null;
+  }
+  /** ID 与登记凭据必须同时切换，禁止旧凭据以新设备的名义上传。 */
+  bindCommunityDevice(device: string, binding: string, rotate: boolean, conflict: string | null) {
+    this.tx(() => {
+      if (rotate) this.db.run("DELETE FROM lb_meta WHERE key IN ('cloud_installation_token', 'cloud_installation_status')");
+      this.db.run("INSERT OR REPLACE INTO lb_meta (key,value) VALUES ('cloud_node_id',?),('cloud_device_binding',?),('cloud_device_conflict',?)",
+        [device, binding, conflict ?? ""]);
+    });
+    this.persistNow();
   }
   setMeta(key: string, value: string, flush = false) {
     this.tx(() => {
