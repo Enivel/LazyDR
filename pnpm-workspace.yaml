@@ -1,0 +1,6 @@
+packages:
+  - "apps/*"
+
+# Development tools still pin minimatch 10. Keep their glob matcher on the audited release.
+overrides:
+  "minimatch@10": "11.0.27"

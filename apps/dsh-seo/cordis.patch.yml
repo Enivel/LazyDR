@@ -1,0 +1,13 @@
+# 用独立 dsh Web 实例加载本地插件。所有凭据只从进程环境读取。
+- id: web-runtime
+  config:
+    openBrowser: false
+    printUrl: false
+    surfaceContext: true
+    trustedHosts: []
+- insert:
+    - id: seo-workbench
+      name: ./src/index.js
+      config:
+        workbenchUrl: http://127.0.0.1:3100/publish?embedded=1
+        seoApiUrl: http://127.0.0.1:4111

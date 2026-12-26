@@ -1,0 +1,30 @@
+{
+  "name": "@seo-tools/dsh-seo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "dsh 外链工作台与当前模型桥接插件",
+  "type": "module",
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./src/client.js",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  },
+  "scripts": {
+    "start": "node --env-file=../seo-agent/.env.local src/start.js",
+    "build": "node --check src/index.js && node --check src/client.js",
+    "typecheck": "node --check src/index.js && node --check src/client.js",
+    "test": "node --test test/*.test.js"
+  },
+  "license": "PolyForm-Noncommercial-1.0.0"
+}

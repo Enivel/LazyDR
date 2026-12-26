@@ -1,0 +1,31 @@
+{
+  "name": "lazydr",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.20.0",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @seo-tools/seo-agent --filter @seo-tools/web dev",
+    "dev:agent": "pnpm --filter @seo-tools/seo-agent dev",
+    "dev:web": "pnpm --filter @seo-tools/web dev",
+    "dev:mcp": "pnpm --filter @seo-tools/mcp dev",
+    "build": "pnpm --filter @seo-tools/seo-agent build && pnpm --filter @seo-tools/web build && pnpm --filter @seo-tools/mcp build",
+    "build:mcp": "pnpm --filter @seo-tools/mcp build",
+    "typecheck": "pnpm --filter @seo-tools/seo-agent typecheck && pnpm --filter @seo-tools/web typecheck && pnpm --filter @seo-tools/mcp typecheck",
+    "lint": "pnpm --filter @seo-tools/web lint",
+    "services": "node scripts/services.mjs",
+    "test": "pnpm --filter @seo-tools/seo-agent test && pnpm --filter @seo-tools/web test && pnpm --filter @seo-tools/dsh-seo test"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  },
+  "description": "Self-hosted backlink workbench with reusable publishing playbooks",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Enivel/LazyDR.git"
+  },
+  "homepage": "https://lazydr.com",
+  "license": "PolyForm-Noncommercial-1.0.0"
+}

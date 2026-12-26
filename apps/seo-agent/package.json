@@ -1,0 +1,31 @@
+{
+  "name": "@seo-tools/seo-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "mastra:dev": "mastra dev",
+    "test": "tsx --test src/config/*.test.ts src/db/*.test.ts src/linkbuilder/*.test.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "^3.0.151",
+    "@mastra/core": "^1.91.0",
+    "dotenv": "^17.3.1",
+    "playwright-core": "^1.60.0",
+    "sql.js": "^1.14.1",
+    "tldts": "^7.4.12",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.41",
+    "@types/sql.js": "^1.4.11",
+    "mastra": "^1.44.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3"
+  },
+  "license": "PolyForm-Noncommercial-1.0.0"
+}
