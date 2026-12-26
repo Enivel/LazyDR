@@ -59,15 +59,16 @@ pnpm services
 | 升级 | 先备份，拉取所需版本，执行 `pnpm install --frozen-lockfile` 和 `pnpm build`，再用 `pnpm services` 启动。 |
 | 排查问题 | 在本机查看 `logs/agent.log` 和 `logs/web.log`。同一数据库只运行一套服务。 |
 
+如果旧版通过插件调用模型，升级后请在 **设置 → 模型与 API 配置** 填写兼容 OpenAI 的接口地址、模型名和密钥。工作台不会自动把旧插件的密钥发给新接口。原本直连模型的用户无需重新配置。
+
 ## 代码目录
 
 | 目录 | 用途 |
 | --- | --- |
 | [apps/web](apps/web) | Next.js 工作台与本机启动入口 |
 | [apps/seo-agent](apps/seo-agent) | 本地 API、SQLite、浏览器执行、核验、回放和公共库客户端 |
-| [apps/mcp](apps/mcp) | 本地 stdio MCP 服务 |
-| [apps/dsh-seo](apps/dsh-seo) | 可选的 dsh 插件 |
-| [services](services) | 指针操作与 macOS 视觉定位辅助代码 |
+| [apps/mcp](apps/mcp) | 27 个本地 MCP 工具，可管理项目、站点、发布任务与核验结果 |
+| [services/ui-pointer](services/ui-pointer) | Ego 按坐标移动指针和点击 |
 
 这个仓库提供可独立运行的自部署工作台。LazyDR 托管服务、生产基础设施和公共库数据库单独运营。关闭公共库后仍可使用本地工作台。
 

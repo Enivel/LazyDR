@@ -1,11 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import "../config/env.js";
-import { modelEndpoint, readModelConfig, withUnrestrictedPrompt, type ModelConfig } from "../config/model-config.js";
+import { readModelConfig, withUnrestrictedPrompt, type ModelConfig } from "../config/model-config.js";
 
-/**
- * One JSON object in, one JSON object out. DeepSeek is called directly by default;
- * PUBLISH_MODEL_PROVIDER=dsh routes through the dsh bridge so dsh's configured model is used instead.
- */
 /** The model cannot be used at all (no balance, bad key). Retrying or failing jobs one by one only wastes the queue. */
 export class ModelUnavailableError extends Error {
   constructor(readonly reason: "balance" | "auth", message: string) { super(message); }
@@ -109,43 +105,15 @@ async function fetchWithRetry(
 
 export async function callJsonModel(system: string, user: string, options: ModelOptions = {}): Promise<Record<string, unknown>> {
   const config = options.configOverride ?? await readModelConfig();
-  const provider = config.provider;
   // 无限制模式在这里统一注入：所有调用路径都必须经过这个包装，避免某条分支漏掉
   const effectiveSystem = withUnrestrictedPrompt(system, config);
   const envThinking = process.env.PUBLISH_MODEL_ENABLE_THINKING;
   // 按调用场景或环境变量控制思考模式：关闭思考可大幅降低输出 token 与延迟
   const disableThinking = options.enableThinking === false || (options.enableThinking !== true && envThinking === "false");
   const timeoutMs = options.timeoutMs ?? (disableThinking ? 60_000 : 120_000);
-  if (provider === "dsh") {
-    const token = process.env.SEO_DSH_BRIDGE_TOKEN;
-    if (!token) throw new ModelUnavailableError("auth", "模型 provider=dsh 但未配置 SEO_DSH_BRIDGE_TOKEN");
-    let response: Response;
-    try {
-      response = await fetchWithRetry(new URL("/seo/plan", modelEndpoint(config)), () => ({
-        method: "POST", signal: AbortSignal.timeout(timeoutMs),
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ system: effectiveSystem, user, maxTokens: options.maxTokens ?? 4096 }),
-      }));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new ModelServiceError(`模型请求失败：${msg}`, undefined, msg);
-    }
-    let payload: Record<string, unknown>;
-    try {
-      payload = await response.json() as Record<string, unknown>;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new ModelServiceError(`模型响应解析失败：${msg}`, response.status, msg);
-    }
-    if (!response.ok) {
-      const detail = `${String(payload.error ?? response.status)} ${String(payload.message ?? "")}`.trim().slice(0, 300);
-      throw classifyHttpModelError(response.status, detail, "dsh 模型调用失败");
-    }
-    return payload;
-  }
   const apiKey = config.apiKey;
   if (!apiKey) throw new ModelUnavailableError("auth", "未配置模型 API Key，请在「外链工作台 → API 配置」里填写");
-  const baseUrl = modelEndpoint(config);
+  const baseUrl = config.baseUrl;
   const thinkingPatch = buildThinkingPatch(baseUrl, config.model, disableThinking);
   const image = options.imagePath && existsSync(options.imagePath) ? imageDataUrl(options.imagePath) : null;
   const reqBody = JSON.stringify({
@@ -226,11 +194,10 @@ export async function callVisionJsonModel(
 ): Promise<Record<string, unknown> | null> {
   if (process.env.PUBLISH_VISION_VERIFY === "false") return null;
   const config = await readModelConfig();
-  if (config.provider === "dsh") return null;
   const effectiveSystem = withUnrestrictedPrompt(system, config);
   const apiKey = config.apiKey;
   if (!apiKey || !existsSync(imagePath)) return null;
-  const baseUrl = modelEndpoint(config);
+  const baseUrl = config.baseUrl;
   const model = process.env.PUBLISH_VISION_MODEL ?? config.model;
   const image = imageDataUrl(imagePath);
   const thinkingPatch = buildThinkingPatch(baseUrl, model, true);
@@ -314,9 +281,8 @@ export async function callVisionRatio(
 ): Promise<VisionRatioResult | null> {
   if (process.env.PUBLISH_VISION_VERIFY === "false") return null;
   const config = await readModelConfig();
-  if (config.provider === "dsh") return null;
   if (!config.apiKey || !existsSync(imagePath)) return null;
-  const baseUrl = modelEndpoint(config);
+  const baseUrl = config.baseUrl;
   const visionModel = process.env.PUBLISH_VISION_MODEL ?? config.model;
   const effectiveSystem = withUnrestrictedPrompt(system, config);
   const thinkingPatch = buildThinkingPatch(baseUrl, visionModel, true);
@@ -395,9 +361,8 @@ export async function callVisionBatchRatios(
   if (expectedCount <= 0) return [];
   if (process.env.PUBLISH_VISION_VERIFY === "false") return null;
   const config = await readModelConfig();
-  if (config.provider === "dsh") return null;
   if (!config.apiKey || !existsSync(imagePath)) return null;
-  const baseUrl = modelEndpoint(config);
+  const baseUrl = config.baseUrl;
   const visionModel = process.env.PUBLISH_VISION_MODEL ?? config.model;
   const effectiveSystem = withUnrestrictedPrompt(system, config);
   const thinkingPatch = buildThinkingPatch(baseUrl, visionModel, true);
@@ -496,10 +461,10 @@ export async function modelInfo() {
   const config = await readModelConfig();
   return {
     provider: config.provider,
-    model: config.provider === "dsh" ? "dsh 当前模型" : config.model,
-    configured: config.provider === "dsh" ? Boolean(process.env.SEO_DSH_BRIDGE_TOKEN) : Boolean(config.apiKey),
+    model: config.model,
+    configured: Boolean(config.apiKey),
     unrestricted: config.unrestricted,
-    endpoint: modelEndpoint(config),
+    endpoint: config.baseUrl,
   };
 }
 

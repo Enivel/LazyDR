@@ -4,7 +4,6 @@ import type { Database, SqlValue } from "sql.js";
 import { getDomain } from "tldts";
 import { cloudSync, type CloudPullDelta } from "./cloud-sync.js";
 import type { Recipe, RecipeStep } from "./replay.js";
-import type { ClickScheme } from "./click-scheme.js";
 import { extractMarkdownLinks, markdownToHtml, slugify } from "./markdown.js";
 import { TagStore } from "./tag-store.js";
 import {
@@ -543,16 +542,6 @@ export class LinkStore {
       );
       CREATE INDEX IF NOT EXISTS lb_model_usage_time ON lb_model_usage(created_at);
       CREATE INDEX IF NOT EXISTS lb_model_usage_job ON lb_model_usage(job_id);
-      CREATE TABLE IF NOT EXISTS lb_click_schemes (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
-        site_host TEXT, project_id TEXT, match_kind TEXT, match_reason TEXT,
-        anchor_png TEXT NOT NULL, anchor_scale REAL NOT NULL DEFAULT 1, secondary_png TEXT,
-        roi_json TEXT, min_score REAL NOT NULL DEFAULT 0.72, offset_x REAL NOT NULL DEFAULT 0, offset_y REAL NOT NULL DEFAULT 0,
-        action TEXT NOT NULL DEFAULT 'click', enabled INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, last_used_at TEXT,
-        success_count INTEGER NOT NULL DEFAULT 0, fail_count INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE INDEX IF NOT EXISTS lb_click_schemes_host ON lb_click_schemes(site_host, enabled);
       CREATE TABLE IF NOT EXISTS lb_accounts (
         domain TEXT PRIMARY KEY, email TEXT NOT NULL, password_cipher TEXT,
         method TEXT NOT NULL CHECK(method IN ('google','email_password')),
@@ -660,10 +649,6 @@ export class LinkStore {
   init() {
     cloudSync.bind(this);
     if (!this.all("PRAGMA table_info(lb_jobs)").some((column) => column.name === "link_rel")) this.db.run("ALTER TABLE lb_jobs ADD COLUMN link_rel TEXT");
-    const schemeCols = new Set(this.all("PRAGMA table_info(lb_click_schemes)").map((column) => String(column.name)));
-    if (schemeCols.size && !schemeCols.has("success_png")) this.db.run("ALTER TABLE lb_click_schemes ADD COLUMN success_png TEXT");
-    if (schemeCols.size && !schemeCols.has("anchor_disappear")) this.db.run("ALTER TABLE lb_click_schemes ADD COLUMN anchor_disappear INTEGER NOT NULL DEFAULT 0");
-    if (schemeCols.size && !schemeCols.has("target_disappear")) this.db.run("ALTER TABLE lb_click_schemes ADD COLUMN target_disappear INTEGER NOT NULL DEFAULT 0");
     const mineSeedCols = new Set(this.all("PRAGMA table_info(lb_mine_seeds)").map((column) => String(column.name)));
     if (mineSeedCols.size && !mineSeedCols.has("authority_score")) {
       this.db.run("ALTER TABLE lb_mine_seeds ADD COLUMN authority_score INTEGER");
@@ -2910,98 +2895,6 @@ export class LinkStore {
     const saved = this.getPlaybook(sourceHost)!;
     cloudSync.pushPlaybook(saved);
     return saved;
-  }
-
-  // ---------- 点击方案 ----------
-  listClickSchemes(filter: { siteHost?: string | null; projectId?: string | null; enabledOnly?: boolean } = {}): ClickScheme[] {
-    const where: string[] = [];
-    const params: SqlValue[] = [];
-    if (filter.siteHost) { where.push("(site_host IS NULL OR site_host = ?)"); params.push(normalizeHost(filter.siteHost).host); }
-    if (filter.projectId) { where.push("(project_id IS NULL OR project_id = ?)"); params.push(filter.projectId); }
-    if (filter.enabledOnly) where.push("enabled = 1");
-    const sql = `SELECT * FROM lb_click_schemes${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY id DESC LIMIT 500`;
-    return this.all(sql, params).map((row) => this.clickScheme(row));
-  }
-  getClickScheme(id: number): ClickScheme | null {
-    const row = this.one("SELECT * FROM lb_click_schemes WHERE id = ?", [id]);
-    return row ? this.clickScheme(row) : null;
-  }
-  saveClickScheme(input: Partial<ClickScheme> & { name: string; anchorPng: string }): ClickScheme {
-    const nowAt = now();
-    const host = input.siteHost ? normalizeHost(input.siteHost).host : null;
-    if (input.id) {
-      const current = this.getClickScheme(input.id);
-      if (!current) throw new Error("方案不存在");
-      this.db.run(
-        `UPDATE lb_click_schemes SET name=?, site_host=?, project_id=?, match_kind=?, match_reason=?, anchor_png=?, anchor_scale=?,
-         secondary_png=?, success_png=?, anchor_disappear=?, target_disappear=?, roi_json=?, min_score=?, offset_x=?, offset_y=?, action=?, enabled=?, updated_at=? WHERE id=?`,
-        [
-          input.name, host, input.projectId ?? current.projectId, input.matchKind ?? current.matchKind, input.matchReason ?? current.matchReason,
-          input.anchorPng, input.anchorScale ?? current.anchorScale, input.secondaryPng ?? current.secondaryPng,
-          input.successPng ?? current.successPng,
-          (input.anchorDisappear ?? current.anchorDisappear) ? 1 : 0,
-          (input.targetDisappear ?? current.targetDisappear) ? 1 : 0,
-          input.roi ? json(input.roi) : current.roi ? json(current.roi) : null,
-          input.minScore ?? current.minScore, input.offsetX ?? current.offsetX, input.offsetY ?? current.offsetY,
-          input.action ?? current.action, input.enabled === false ? 0 : 1, nowAt, input.id,
-        ],
-      );
-      this.persist();
-      return this.getClickScheme(input.id)!;
-    }
-    this.db.run(
-      `INSERT INTO lb_click_schemes (name,site_host,project_id,match_kind,match_reason,anchor_png,anchor_scale,secondary_png,
-        success_png,anchor_disappear,target_disappear,roi_json,min_score,offset_x,offset_y,action,enabled,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [
-        input.name, host, input.projectId ?? null, input.matchKind ?? null, input.matchReason ?? null,
-        input.anchorPng, input.anchorScale ?? 1, input.secondaryPng ?? null,
-        input.successPng ?? null, input.anchorDisappear ? 1 : 0, input.targetDisappear ? 1 : 0,
-        input.roi ? json(input.roi) : null, input.minScore ?? 0.72, input.offsetX ?? 0, input.offsetY ?? 0,
-        input.action ?? "click", input.enabled === false ? 0 : 1, nowAt, nowAt,
-      ],
-    );
-    this.persist();
-    const created = this.all("SELECT * FROM lb_click_schemes ORDER BY id DESC LIMIT 1")[0];
-    return this.clickScheme(created);
-  }
-  deleteClickScheme(id: number) {
-    this.db.run("DELETE FROM lb_click_schemes WHERE id = ?", [id]);
-    this.persist();
-  }
-  recordClickSchemeResult(id: number, ok: boolean) {
-    this.db.run(
-      `UPDATE lb_click_schemes SET last_used_at = ?, success_count = success_count + ?, fail_count = fail_count + ? WHERE id = ?`,
-      [now(), ok ? 1 : 0, ok ? 0 : 1, id],
-    );
-    this.persist();
-  }
-  private clickScheme(row: Row): ClickScheme {
-    return {
-      id: Number(row.id),
-      name: String(row.name),
-      siteHost: str(row.site_host),
-      projectId: str(row.project_id),
-      matchKind: str(row.match_kind),
-      matchReason: str(row.match_reason),
-      anchorPng: String(row.anchor_png),
-      anchorScale: Number(row.anchor_scale ?? 1),
-      secondaryPng: str(row.secondary_png),
-      successPng: str(row.success_png),
-      anchorDisappear: Number(row.anchor_disappear ?? 0) === 1,
-      targetDisappear: Number(row.target_disappear ?? 0) === 1,
-      roi: parse(row.roi_json, null as ClickScheme["roi"]),
-      minScore: Number(row.min_score ?? 0.72),
-      offsetX: Number(row.offset_x ?? 0),
-      offsetY: Number(row.offset_y ?? 0),
-      action: (str(row.action) as ClickScheme["action"]) ?? "click",
-      enabled: Number(row.enabled ?? 1) === 1,
-      createdAt: String(row.created_at ?? ""),
-      updatedAt: String(row.updated_at ?? ""),
-      lastUsedAt: str(row.last_used_at),
-      successCount: Number(row.success_count ?? 0),
-      failCount: Number(row.fail_count ?? 0),
-    };
   }
 
   // ---------- accounts ----------
@@ -5325,7 +5218,7 @@ export class LinkStore {
     });
     if (flush) this.persistNow();
   }
-  /** 导出全量共享数据（外链站点、标签、黑名单、站点笔记、回放配方、HTTP 模板、公共点击方案），严格不包含项目、任务、账密或统计。 */
+  /** 导出全量共享数据（外链站点、标签、黑名单、站点笔记、回放配方、HTTP 模板），严格不包含项目、任务、账密或统计。 */
   exportSharedSnapshot() {
     return {
       dimensions: this.all("SELECT key, label, hint, sort FROM lb_tag_dimensions ORDER BY sort ASC"),
@@ -5337,7 +5230,6 @@ export class LinkStore {
       playbooks: this.all("SELECT source_host, version, ai_notes, human_guidance, author, change_note, created_at FROM lb_playbooks ORDER BY source_host ASC, version ASC"),
       recipes: this.all("SELECT source_host, status, start_url, steps_json, success_count, failure_count, consecutive_failures, last_used_at, created_at, updated_at FROM lb_recipes ORDER BY id ASC"),
       httpTemplates: this.all("SELECT source_host, kind, status, page_url, endpoint_url, method, payload_format, field_map_json, static_fields_json, hidden_field_names_json, success_hints_json, content_format, success_count, failure_count, consecutive_failures, last_used_at, created_at, updated_at FROM lb_http_templates ORDER BY source_host ASC"),
-      clickSchemes: this.all("SELECT id, name, site_host, match_kind, match_reason, anchor_png, anchor_scale, secondary_png, roi_json, min_score, offset_x, offset_y, action, enabled, created_at, updated_at, last_used_at, success_count, fail_count, success_png, anchor_disappear, target_disappear FROM lb_click_schemes WHERE project_id IS NULL ORDER BY id ASC"),
     };
   }
   /** 将 Cloudflare Hub 下发的共享增量安全合并入本地镜像库（不覆盖本地更强的人工指导，不动项目与任务表）。 */

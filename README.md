@@ -59,15 +59,16 @@ After starting the workbench, open [the local setup guide](http://127.0.0.1:3100
 | Upgrade | Back up first, pull the reviewed version, run `pnpm install --frozen-lockfile` and `pnpm build`, then restart with `pnpm services`. |
 | Troubleshoot | Check `logs/agent.log` and `logs/web.log` locally. Use a single running instance per database. |
 
+If you used a model plugin in an earlier release, enter an OpenAI-compatible endpoint, model name and API key under **设置 → 模型与 API 配置** after upgrading. LazyDR won't forward the old plugin key to the new endpoint. Existing direct API connections need no changes.
+
 ## What's here
 
 | Component | Purpose |
 | --- | --- |
 | [apps/web](apps/web) | Next.js workbench and loopback-only launcher |
 | [apps/seo-agent](apps/seo-agent) | Local API, SQLite, browser agent, verification, replay and catalog client |
-| [apps/mcp](apps/mcp) | Local MCP server over stdio |
-| [apps/dsh-seo](apps/dsh-seo) | Optional dsh integration |
-| [services](services) | Pointer helpers and macOS visual anchoring source |
+| [apps/mcp](apps/mcp) | 27 local MCP tools for projects, sites, publishing and verification |
+| [services/ui-pointer](services/ui-pointer) | Pointer movement and coordinate clicks in Ego |
 
 This repository contains the self-hosted workbench. The hosted LazyDR service, production infrastructure and shared catalog database are operated separately. You can run the workbench with community sync off.
 

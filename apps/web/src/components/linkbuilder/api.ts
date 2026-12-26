@@ -319,7 +319,7 @@ export type Health = {
 export type BrowserSpaceItem = {
   spaceId: number;
   name: string;
-  kind: "task" | "inspector" | "profile" | "verify" | "login" | "probe" | "legacy" | "external";
+  kind: "task" | "profile" | "verify" | "login" | "probe" | "legacy" | "external";
   label: string;
   legacy: boolean;
   managed: boolean;

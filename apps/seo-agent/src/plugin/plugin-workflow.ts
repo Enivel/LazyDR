@@ -364,43 +364,6 @@ function defaultSubmissionTypes() {
   ];
 }
 
-function inferParameterSource(name: string, value: unknown, field?: Record<string, unknown>) {
-  const haystack = fieldHaystack(name, value, field);
-  if (/mail|email|e-mail/.test(haystack)) return "senderEmail";
-  if (/url|website|site|link|homepage|domain/.test(haystack)) return "landingPageUrl";
-  if (/title|name|product|company|app/.test(haystack)) return "projectName";
-  if (/desc|summary|bio|about|intro|message|content/.test(haystack)) return "generatedDescription";
-  if (/image|logo|avatar|icon|screenshot/.test(haystack)) return "imageUrl";
-  return "unknown";
-}
-
-function inferFieldMeaning(name: string, value: unknown, field?: Record<string, unknown>) {
-  const haystack = fieldHaystack(name, value, field);
-  if (/captcha|verify|verification|验证码|校验/.test(haystack)) return "验证码或校验字段";
-  if (/mail|email|e-mail|邮箱/.test(haystack)) return "联系邮箱";
-  if (/url|website|site|link|homepage|domain|网址|链接|官网/.test(haystack)) return "项目网址或落地页";
-  if (/company|product|app|tool|title|name|名称|公司|产品/.test(haystack)) return "项目或公司名称";
-  if (/desc|summary|bio|about|intro|message|content|comment|description|介绍|简介|内容|留言/.test(haystack)) return "项目介绍或提交说明";
-  if (/category|type|tag|industry|分类|类型|行业/.test(haystack)) return "分类或行业选择";
-  if (/image|logo|avatar|icon|screenshot|file|upload|图片|上传/.test(haystack)) return "图片或文件上传";
-  if (/agree|terms|privacy|consent|subscribe|同意|条款|隐私/.test(haystack)) return "协议确认或订阅选项";
-  return "未知字段";
-}
-
-function fieldHaystack(name: string, value: unknown, field?: Record<string, unknown>) {
-  return [
-    name,
-    value,
-    field?.name,
-    field?.id,
-    field?.label,
-    field?.placeholder,
-    field?.ariaLabel,
-    field?.type,
-    field?.tag,
-  ].map((item) => String(item ?? "")).join(" ").toLowerCase();
-}
-
 function trimText(value: unknown, maxLength: number) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, maxLength);
 }

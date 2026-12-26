@@ -16,7 +16,7 @@ export function verifyLocalAgentRequest(request: IncomingMessage) {
       !request.url?.startsWith("/") || request.url.startsWith("//") || request.url.includes("\\")) {
     return { status: 403, error: "本机 SEO API 仅允许回环访问" };
   }
-  const allowedOrigins = [port, process.env.SEO_LOCAL_WEB_PORT ?? "3100", process.env.SEO_LOCAL_DSH_PORT ?? "3081"]
+  const allowedOrigins = [port, process.env.SEO_LOCAL_WEB_PORT ?? "3100"]
     .flatMap((n) => hosts.map((name) => `http://${name}:${n}`));
   const site = request.headers["sec-fetch-site"];
   if ((origin && !allowedOrigins.includes(origin)) || site === "cross-site" || (site === "same-site" && !origin)) {

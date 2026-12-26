@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IBrowserSession } from "./browser.js";
-import { clickAtPoint, describePointerTrace } from "./click-scheme.js";
+import { clickAtPoint, describePointerTrace } from "./pointer-click.js";
 import { callVisionBatchRatios, callVisionRatio, ModelUnavailableError, type ModelOptions } from "./model.js";
 
 /**

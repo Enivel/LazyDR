@@ -14,7 +14,6 @@ import { ErrorNotice } from "./common";
 
 export type ModelConfigPublic = {
   source?: "tenant_byok" | "platform";
-  provider: "openai" | "dsh";
   baseUrl: string;
   model: string;
   unrestricted: boolean;
@@ -59,7 +58,6 @@ export function ModelConfigDialog({ onClose, onSaved }: { onClose: () => void; o
   const [test, setTest] = useState<ModelTestResult | null>(null);
   const [config, setConfig] = useState<ModelConfigPublic | null>(null);
 
-  const [provider, setProvider] = useState<"openai" | "dsh">("openai");
   const [baseUrl, setBaseUrl] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState("");
@@ -71,7 +69,6 @@ export function ModelConfigDialog({ onClose, onSaved }: { onClose: () => void; o
         const data = await api<ModelConfigPublic>("model-config");
         if (!alive) return;
         setConfig(data);
-        setProvider(data.provider);
         setBaseUrl(data.baseUrl);
         setModel(data.model);
       } catch (e) {
@@ -84,8 +81,8 @@ export function ModelConfigDialog({ onClose, onSaved }: { onClose: () => void; o
   }, []);
 
   const dirty = useMemo(
-    () => Boolean(config) && (provider !== config!.provider || baseUrl.trim() !== config!.baseUrl || model.trim() !== config!.model || apiKey.trim() !== ""),
-    [config, provider, baseUrl, model, apiKey],
+    () => Boolean(config) && (baseUrl.trim() !== config!.baseUrl || model.trim() !== config!.model || apiKey.trim() !== ""),
+    [config, baseUrl, model, apiKey],
   );
 
   async function persist(patch: Record<string, unknown>) {
@@ -94,7 +91,6 @@ export function ModelConfigDialog({ onClose, onSaved }: { onClose: () => void; o
       const next = await send<ModelConfigPublic>("model-config", patch, "PUT");
       setConfig(next);
       if (patch.unrestricted === undefined) {
-        setProvider(next.provider);
         setBaseUrl(next.baseUrl);
         setModel(next.model);
         setApiKey("");
@@ -149,7 +145,6 @@ export function ModelConfigDialog({ onClose, onSaved }: { onClose: () => void; o
     try {
       setTest(
         await send<ModelTestResult>("model-config/test", {
-          ...(!cloud ? { provider } : {}),
           ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
           ...(model.trim() ? { model: model.trim() } : {}),
           ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
@@ -171,7 +166,7 @@ export function ModelConfigDialog({ onClose, onSaved }: { onClose: () => void; o
   const unrestricted = config?.unrestricted ?? false;
   const platform = config?.source === "platform";
   const endpointChanged = baseUrl.trim().replace(/\/+$/, "") !== config?.baseUrl.replace(/\/+$/, "");
-  const needsKey = provider === "openai" && !apiKey.trim() && endpointChanged;
+  const needsKey = !apiKey.trim() && endpointChanged;
   const needsPersonalKey = cloud && platform && dirty && !apiKey.trim();
   const pending = loading || saving || testing || loadingModels;
   const clearFeedback = () => {
@@ -212,7 +207,7 @@ export function ModelConfigDialog({ onClose, onSaved }: { onClose: () => void; o
           <div className="space-y-5">
             <ErrorNotice message={error} />
 
-            {cloud ? (
+            {cloud && (
               <div className="rounded-lg border bg-muted/30 p-3 text-xs leading-relaxed">
                 <p className="font-medium">{!config ? "配置状态未知" : platform ? "平台托管模型" : "自定义模型服务"}</p>
                 <p className="mt-1 text-muted-foreground">
@@ -220,79 +215,55 @@ export function ModelConfigDialog({ onClose, onSaved }: { onClose: () => void; o
                   {platform && " 修改默认模型或接口时，需要提供自己的 API Key。"}
                 </p>
               </div>
-            ) : (
-              <div className="space-y-2">
-                <Label>接入方式</Label>
-                <Select value={provider} disabled={pending} onValueChange={(value) => { clearEndpointFeedback(); setProvider(value as "openai" | "dsh"); }}>
-                  <SelectTrigger>
-                    <SelectValue>{provider === "dsh" ? "dsh 模型桥 /seo/plan" : "OpenAI 兼容接口（直连，推荐）"}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="openai">OpenAI 兼容接口（直连，推荐）</SelectItem>
-                    <SelectItem value="dsh">dsh 模型桥 /seo/plan</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  {provider === "dsh"
-                    ? "走本机 dsh 插件桥，用 dsh 当前 profile 配置的模型；需要 SEO_DSH_BRIDGE_TOKEN。"
-                    : "任何兼容 /chat/completions 的端点：官方、代理、本机无限制桥（http://127.0.0.1:4120/v1）。"}
-                </p>
-              </div>
             )}
 
-            {provider === "openai" && (
-              <>
-                <div className="space-y-2">
-                  <Label htmlFor="model-base-url">接口地址</Label>
-                  <Input
-                    id="model-base-url"
-                    value={baseUrl}
-                    disabled={pending}
-                    onChange={(e) => { clearEndpointFeedback(); setBaseUrl(e.target.value); }}
-                    placeholder={cloud ? "https://api.example.com/v1" : "http://127.0.0.1:3425/v1"}
-                    spellCheck={false}
-                  />
-                  <p className="text-xs text-muted-foreground">不带末尾斜杠，程序会自己拼 /chat/completions。更换服务地址时，请同时填写新服务的 API Key。</p>
-                </div>
+            <div className="space-y-2">
+              <Label htmlFor="model-base-url">接口地址</Label>
+              <Input
+                id="model-base-url"
+                value={baseUrl}
+                disabled={pending}
+                onChange={(e) => { clearEndpointFeedback(); setBaseUrl(e.target.value); }}
+                placeholder={cloud ? "https://api.example.com/v1" : "http://127.0.0.1:3425/v1"}
+                spellCheck={false}
+              />
+              <p className="text-xs text-muted-foreground">填写 OpenAI 兼容接口的基础地址，系统会补上 /chat/completions。更换地址时请填写新服务的 API Key。</p>
+            </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="model-api-key">API Key</Label>
-                  <Input
-                    id="model-api-key"
-                    type="password"
-                    value={apiKey}
-                    disabled={pending}
-                    onChange={(e) => { clearEndpointFeedback(); setApiKey(e.target.value); }}
-                    placeholder={
-                      platform || !config?.apiKeySet || endpointChanged
-                        ? "填入该服务的 API Key"
-                        : config.apiKeyMasked && config.apiKeyMasked !== "已设置"
-                          ? `已设置（${config.apiKeyMasked}），留空表示不修改`
-                          : "已设置，留空表示不修改"
-                    }
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </div>
-              </>
-            )}
+            <div className="space-y-2">
+              <Label htmlFor="model-api-key">API Key</Label>
+              <Input
+                id="model-api-key"
+                type="password"
+                value={apiKey}
+                disabled={pending}
+                onChange={(e) => { clearEndpointFeedback(); setApiKey(e.target.value); }}
+                placeholder={
+                  platform || !config?.apiKeySet || endpointChanged
+                    ? "填入该服务的 API Key"
+                    : config.apiKeyMasked && config.apiKeyMasked !== "已设置"
+                      ? `已设置（${config.apiKeyMasked}），留空表示不修改`
+                      : "已设置，留空表示不修改"
+                }
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <Label htmlFor="model-name">模型名称</Label>
-                {provider === "openai" && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="h-7 px-2 text-xs"
-                    disabled={pending || !config || needsKey}
-                    onClick={() => void fetchModels()}
-                  >
-                    {loadingModels ? <LoaderCircle data-icon="inline-start" className="size-3.5 animate-spin" /> : <RefreshCw data-icon="inline-start" className="size-3.5" />}
-                    拉取模型列表
-                  </Button>
-                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  disabled={pending || !config || needsKey}
+                  onClick={() => void fetchModels()}
+                >
+                  {loadingModels ? <LoaderCircle data-icon="inline-start" className="size-3.5 animate-spin" /> : <RefreshCw data-icon="inline-start" className="size-3.5" />}
+                  拉取模型列表
+                </Button>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <Select value={model.trim() || undefined} disabled={pending} onValueChange={(v) => { if (v) { clearFeedback(); setModel(v); } }}>
@@ -416,7 +387,7 @@ export function ModelConfigDialog({ onClose, onSaved }: { onClose: () => void; o
             <Button
               size="sm"
               variant="outline"
-              disabled={pending || !config || needsKey || (provider === "openai" && !model.trim())}
+              disabled={pending || !config || needsKey || !model.trim()}
               onClick={() => void runTest()}
             >
               {testing ? <LoaderCircle data-icon="inline-start" className="animate-spin" /> : <PlugZap data-icon="inline-start" />}
@@ -425,7 +396,7 @@ export function ModelConfigDialog({ onClose, onSaved }: { onClose: () => void; o
             <Button
               size="sm"
               disabled={pending || !dirty || needsKey || needsPersonalKey}
-              onClick={() => void persist({ provider, baseUrl: baseUrl.trim(), model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) })}
+              onClick={() => void persist({ baseUrl: baseUrl.trim(), model: model.trim(), ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) })}
             >
               {saving && <LoaderCircle data-icon="inline-start" className="animate-spin" />}
               保存

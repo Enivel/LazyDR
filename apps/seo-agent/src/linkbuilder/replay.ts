@@ -147,7 +147,6 @@ const TRANSIENT_OPTIONAL_CLICK_RE =
 export class RecipeRecorder {
   private readonly steps: RecipeStep[] = [];
   private contentCount = 0;
-  constructor(private readonly values: SlotValues) {}
 
   add(step: RecipeStep) {
     if (step.slot === "content" || step.op === "paste_link") step.contentKey = `c${++this.contentCount}`;

@@ -3,14 +3,12 @@ import assert from "node:assert/strict";
 import {
   applyClassificationToSite,
   classifyAndSaveSite,
-  getClassifierBudgetUsd,
   getClassifierSpendUsd,
   isClassifierBudgetExhausted,
   isPricingUrl,
   isRealSubmitUrl,
   pickSecondaryCandidateUrl,
   reconcileDecision1,
-  setClassifierBudgetUsd,
   type CrawledSiteContext,
 } from "./site-classifier.js";
 import { setup } from "./test-helpers.js";

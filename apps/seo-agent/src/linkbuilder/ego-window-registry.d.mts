@@ -1,6 +1,6 @@
 export const SEO_SPACE_PREFIX: string;
 
-export type EgoSpaceKind = "task" | "inspector" | "profile" | "verify" | "login" | "probe" | "legacy" | "external";
+export type EgoSpaceKind = "task" | "profile" | "verify" | "login" | "probe" | "legacy" | "external";
 export type EgoSpaceStatus = "active" | "waiting_human" | "zombie" | "pinned" | "external";
 
 export type RawEgoTaskSpace = {

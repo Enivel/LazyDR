@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { drainBoostJudgments, classifyCaptchaControl, CAPTCHA_MAX_REFRESHES, compactSnapshot, createTaskIdentity, detectInteractiveCaptcha, extractAndNormalizeActions, findGoogleLoginRef, findPendingSubmitButton, formatActionParseError, formatCompactElementLine, formatElementsForModel, formatEmailMessagesForModel, isAuthOrRegisterContext, isCloudflareChallenge, isContentFilterError, judgeBoostLinkCandidate, MAX_VISION_CLICKS, randomWesternDisplayName, resolvePublicProfileUrl, runJob, sanitizePasteLinkText, shouldAttachVerificationImage, shouldRollbackSubmissionIntent, verifyJob } from "./agent.js";
 import { BrowserSession, chromeExecutable } from "./browser.js";
-import { clickAtPoint } from "./click-scheme.js";
 import { generateAttachmentFile } from "./doc-generator.js";
 import { GoogleSignedOutError, OAUTH_APP_ERROR_TEXT } from "./google-auth.js";
 import { mediaFilePath, saveUploadedMedia } from "./media.js";
@@ -3667,14 +3666,7 @@ test("P0/P1/P2 token savers: thinking patch for Magpie/Volcengine, compact eleme
 
 test("replay reuses static non-captcha dynamic fields, skips transient popups, fast-settles Discourse Saved!, and still hands captcha fields to Agent", async () => {
   // 1) RecipeRecorder 去重后重新连续编号 c1/c2 并把瞬态按钮标为 optional
-  const recorder = new RecipeRecorder({
-    email: "a@example.com",
-    displayName: "Alex",
-    contactEmail: null,
-    landingUrl: "https://zeta.example",
-    projectName: "Zeta",
-    username: "alex26",
-  });
+  const recorder = new RecipeRecorder();
   recorder.add({ op: "click", target: { tag: "button", name: "OK", nth: 0 } });
   recorder.add({ op: "type", target: { tag: "textarea", name: "Bio", fieldKey: "bio", nth: 0 }, slot: "content", format: "plain", example: "old draft" });
   recorder.add({ op: "type", target: { tag: "textarea", name: "Bio", fieldKey: "bio", nth: 0 }, slot: "content", format: "plain", example: "final draft" });
@@ -3928,11 +3920,11 @@ test("compactSnapshot caps repetitive comment buttons and keeps modal/login butt
       inViewport: false,
     })),
     ...Array.from({ length: 4 }, (_, i) => ({
-      ref: `e39`,
+      ref: `e${39 + i}`,
       tag: "button",
       name: "Like post",
       inViewport: false,
-    })).map((item, i) => ({ ...item, ref: `e${39 + i}` })),
+    })),
     { ref: "e43", tag: "button", name: "Log in", inViewport: true },
     { ref: "e44", tag: "button", name: "Sign up with Google", inViewport: true, inModal: true },
     { ref: "e45", tag: "button", name: "Sign up with email", inViewport: true, inModal: true },

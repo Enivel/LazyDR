@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import {
   AppWindow,
@@ -13,7 +12,6 @@ import {
   KeyRound,
   Laptop,
   LoaderCircle,
-  MousePointerClick,
   PlugZap,
   ShieldAlert,
   SlidersHorizontal,
@@ -374,7 +372,7 @@ export function SettingsView({
       <details className="ws-surface rounded-2xl p-5">
         <summary className="cursor-pointer text-sm font-semibold">
           高级设置 <span className="ml-2 text-xs font-normal text-muted-foreground">
-            {ctrl.cloud ? "并发、窗口与 MCP 密钥" : "并发、窗口、MCP、黑名单与站点方案"}
+            {ctrl.cloud ? "并发、窗口与 MCP 密钥" : "并发、窗口、本地接入与黑名单"}
           </span>
         </summary>
         <div className="mt-3 divide-y rounded-xl border px-3.5 text-xs">
@@ -419,7 +417,7 @@ export function SettingsView({
         {ctrl.cloud ? (
           <p className="mt-3 text-sm text-muted-foreground">
             {runner ? `每台在线电脑最多同时执行 ${runner.concurrency} 个任务。并发由平台管理。` : "等待云端返回并发配置。"}
-            本地分通道并发、黑名单编辑和站点视觉方案仅在本地工作台提供。
+            分通道并发和黑名单编辑仅在本地工作台提供。
           </p>
         ) : (
           <>
@@ -538,22 +536,6 @@ export function SettingsView({
                 <Button size="sm" variant="outline" onClick={() => setDialog("blacklist")}>
                   管理域名黑名单
                 </Button>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 py-3">
-                <div className="flex items-center gap-2.5">
-                  <MousePointerClick className="size-4 text-muted-foreground" />
-                  <div>
-                    <p className="font-medium text-foreground">站点视觉方案编排</p>
-                    <p className="text-muted-foreground">可视化标注与调试复杂站点的锚点与点击区域方案</p>
-                  </div>
-                </div>
-                <Link
-                  href="/publish/schemes"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 text-xs font-medium text-foreground shadow-2xs transition hover:bg-muted"
-                >
-                  打开站点方案
-                </Link>
               </div>
             </div>
           </>

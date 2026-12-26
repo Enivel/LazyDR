@@ -6,13 +6,11 @@ The workbench installs its dependencies through pnpm. The table lists direct run
 | --- | --- | --- |
 | [@ai-sdk/openai](https://www.npmjs.com/package/@ai-sdk/openai/v/3.0.151) | 3.0.151 | Apache-2.0 |
 | [@base-ui/react](https://www.npmjs.com/package/@base-ui/react/v/1.5.0) | 1.5.0 | MIT |
-| [@heroui/react](https://www.npmjs.com/package/@heroui/react/v/3.1.0) | 3.1.0 | MIT |
 | [@mastra/core](https://www.npmjs.com/package/@mastra/core/v/1.91.0) | 1.91.0 | Apache-2.0 |
 | [@modelcontextprotocol/sdk](https://www.npmjs.com/package/@modelcontextprotocol/sdk/v/1.32.3) | 1.32.3 | MIT |
 | [class-variance-authority](https://www.npmjs.com/package/class-variance-authority/v/0.7.1) | 0.7.1 | Apache-2.0 |
 | [clsx](https://www.npmjs.com/package/clsx/v/2.1.1) | 2.1.1 | MIT |
 | [dotenv](https://www.npmjs.com/package/dotenv/v/17.4.2) | 17.4.2 | BSD-2-Clause |
-| [framer-motion](https://www.npmjs.com/package/framer-motion/v/12.40.0) | 12.40.0 | MIT |
 | [lucide-react](https://www.npmjs.com/package/lucide-react/v/1.17.0) | 1.17.0 | ISC |
 | [next](https://www.npmjs.com/package/next/v/16.5.3) | 16.5.3 | MIT |
 | [playwright-core](https://www.npmjs.com/package/playwright-core/v/1.60.0) | 1.60.0 | Apache-2.0 |

@@ -41,7 +41,7 @@ export type CloudEnrichedSitePayload = {
 
 // 客户端导出和 Worker 公共下载均使用这一组列，不依赖浏览器或本机数据库。
 type SharedRows = Record<
-  "dimensions" | "tags" | "aliases" | "blacklist" | "sites" | "siteTags" | "playbooks" | "recipes" | "httpTemplates" | "clickSchemes",
+  "dimensions" | "tags" | "aliases" | "blacklist" | "sites" | "siteTags" | "playbooks" | "recipes" | "httpTemplates",
   Record<string, unknown>[]
 >;
 
@@ -295,9 +295,6 @@ export class CommunityData {
           hidden_field_names_json: JSON.stringify(clean.hiddenFieldNames), static_fields_json: "{}", success_hints_json: "[]",
         }] : [];
       }),
-      // 只在手动管理员迁移中使用。原查询已限定 project_id IS NULL，自动协作不会采集点击方案。
-      clickSchemes: snap.clickSchemes.filter((s) => !s.site_host || this.publicHost(String(s.site_host)))
-        .map((s) => ({ ...s, name: this.notes.text(String(s.name)), match_reason: s.match_reason && this.notes.text(String(s.match_reason)) })),
     };
   }
 }

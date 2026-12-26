@@ -8,7 +8,6 @@ import { dispatchSessionInput, type IBrowserSession } from "./ego-browser.js";
 import { GoogleSignedOutError } from "./google-auth.js";
 import { runHttpDirectJob } from "./http-submitter.js";
 import { appendHumanTextEvent, type HumanFocusMeta, type HumanTraceEvent } from "./human-trace.js";
-import { closeAllInspectors, sweepInspectors } from "./inspector.js";
 import { ModelServiceError, ModelUnavailableError } from "./model.js";
 import { maxJobAttempts, type LinkStore } from "./store.js";
 import type { DispatchChannel, RunnerChannelConfig } from "./types.js";
@@ -259,13 +258,11 @@ export class LinkRunner {
     this.spaceSweepRunning = true;
     this.lastSpaceSweep = Date.now();
     try {
-      const closedInspectors = sweepInspectors();
       const res = await browserManager.cleanupZombieSpaces({ includePinned: false, waitForCreating: false });
-      if (closedInspectors > 0 || res.cleaned > 0 || res.failed.length > 0) {
+      if (res.cleaned > 0 || res.failed.length > 0) {
         const tag = trigger === "startup" ? "启动清理" : "定期巡检";
         console.log(
           `[linkbuilder] Ego 窗口${tag}：回收僵尸窗口 ${res.cleaned} 个` +
-            (closedInspectors ? `、过期编排会话 ${closedInspectors} 个` : "") +
             (res.failed.length ? `，${res.failed.length} 个未关闭` : "") +
             `（剩余活跃 ${res.summary.active + res.summary.waitingHuman} / 僵尸 ${res.summary.zombie}）`,
         );
@@ -288,7 +285,6 @@ export class LinkRunner {
       this.timer = null;
     }
     for (const wait of this.waiting.values()) wait.finish("resolved");
-    await closeAllInspectors().catch(() => undefined);
     await browserManager.close().catch(() => undefined);
     await drainBoostJudgments();
   }
@@ -871,11 +867,10 @@ export class LinkRunner {
       this.lastCloudPull = Date.now();
       void cloudSync.pull(store).catch(() => undefined);
     }
-    // 定期巡检 Ego 窗口与方案编排器闲置会话，自动清理僵尸窗口（默认每 2 分钟一次，暂停期间也照常维护）
+    // 定期巡检 Ego 窗口，自动清理僵尸窗口（默认每 2 分钟一次，暂停期间也照常维护）
     const sweepIntervalMs = Math.max(30_000, Number(process.env.PUBLISH_EGO_SWEEP_SECONDS ?? 120) * 1000);
     if (Date.now() - this.lastSpaceSweep > sweepIntervalMs) {
       this.lastSpaceSweep = Date.now();
-      sweepInspectors();
       if (browserManager.supportsSpaceManagement && process.env.PUBLISH_EGO_AUTO_CLEANUP !== "false") {
         void this.sweepZombieSpaces("periodic");
       }

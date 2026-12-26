@@ -32,14 +32,6 @@ When Gemini site classification is enabled, a separate headless Chromium process
 
 发布、登录和回放默认使用 Ego Lite。启用 Gemini 站点分类时，分类器会在后台单独使用无界面的 Chromium 读取公开页面。该功能需要 Gemini API 密钥，模型调用可能产生费用。若分类器找不到浏览器，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定可执行文件路径。日常发布无需配置此项。
 
-## Optional macOS helper
-
-The screenshot matching helper is a separate Swift package for macOS 14+. Build its CLI with `bash services/visual-anchor/build.sh`. Run the helper's own checks with `swift test -c release --package-path services/visual-anchor`.
-
-Three matching tests currently fail on the tested macOS setup. They cover same-shape icons in different colors, partial graphic crops, and a combined disappearance check. Review target identity manually before using image-based click schemes. The general element replay path does not require this helper.
-
 ## 中文贡献说明
 
 请用虚构数据和本地测试站复现，避免在真实站点发布测试内容。提交前完成上面的构建、类型检查、测试和静态检查。修改回放或同步时，覆盖重复提交保护、人工确认、授权范围、断网和纯本地模式。请检查最终暂存内容，移除真实项目信息、令牌、日志、数据库和浏览器资料。
-
-可选的 macOS 找图模块独立于常规元素回放。当前在 macOS 实测中，同形异色图标、局部截图和组合消失条件有三项测试未通过。使用自定义图片点击方案前请人工核对定位结果。

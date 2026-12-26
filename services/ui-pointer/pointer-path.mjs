@@ -1,7 +1,6 @@
 /**
- * pointer-path.mjs — 指针路径引擎（MouseTrajectory.swift v2 的等价 JS 移植）
+ * pointer-path.mjs — Ego 坐标点击的指针路径规划
  *
- * 算法与 services/visual-anchor/Sources/VisualAnchorCore/MouseTrajectory.swift 一一对应：
  *   1. SplitMix64 可复现随机源（seeded）
  *   2. 菲茨定律时长：175 + 95*log2(1 + dist/40)，叠加三角分布单峰浮动，夹在 [195, 560]
  *   3. 长距离（>=160px）按概率产生真实惯性修正 + 回拉修正两段式

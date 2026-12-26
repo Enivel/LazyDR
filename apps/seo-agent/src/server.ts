@@ -26,7 +26,6 @@ process.on("uncaughtException", (err: NodeJS.ErrnoException) => {
 });
 import { campaignInputSchema, type BacklinkWorkflowOutput } from "./schemas.js";
 import { DatabaseLockedError, getSeoDatabase, registerBeforeExitHook } from "./db/seo-database.js";
-import { handleDshBrowserEntry } from "./dsh-browser-entry.js";
 import { cloudSync } from "./linkbuilder/cloud-sync.js";
 import { linkRunner } from "./linkbuilder/runner.js";
 import { handleLinkbuilderRequest } from "./linkbuilder/routes.js";
@@ -147,7 +146,6 @@ const server = createServer(async (request, response) => {
       response.setHeader("Vary", "Origin");
     }
     const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
-    if (await handleDshBrowserEntry(request, response, url)) return;
     if (await handleLinkbuilderRequest(request, response, url)) return;
     if (request.method === "OPTIONS") {
       writeJson(response, 204, {});

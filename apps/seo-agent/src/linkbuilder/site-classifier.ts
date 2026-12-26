@@ -11,7 +11,6 @@ import type { BlockCode, Site, SiteAttributes, SiteStatus } from "./types.js";
 const META_SPEND_KEY = "site_classifier_spend_usd";
 const META_BUDGET_KEY = "site_classifier_budget_usd";
 const META_RESUME_KEY = "site_classifier_auto_resume";
-const META_STATS_KEY = "site_classifier_stats_json";
 
 const DEFAULT_BUDGET_USD = 10;
 const DECISION1_INPUT_PRICE_PER_M = 0.10;

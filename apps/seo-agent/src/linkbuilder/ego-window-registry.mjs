@@ -10,7 +10,6 @@ export const SEO_SPACE_PREFIX = "SEO · ";
 const KIND_TO_LABEL = {
   task: "任务",
   pool: "并发池",
-  inspector: "编排",
   profile: "抓取",
   verify: "核验",
   login: "登录",
@@ -20,7 +19,6 @@ const KIND_TO_LABEL = {
 const LABEL_TO_KIND = {
   任务: "task",
   并发池: "pool",
-  编排: "inspector",
   抓取: "profile",
   核验: "verify",
   登录: "login",

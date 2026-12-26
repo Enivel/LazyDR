@@ -11,7 +11,6 @@ import { ErrorNotice, useResource } from "./common";
 
 const KIND_LABELS: Record<BrowserSpaceItem["kind"], string> = {
   task: "任务",
-  inspector: "编排",
   profile: "抓取",
   verify: "核验",
   login: "登录",

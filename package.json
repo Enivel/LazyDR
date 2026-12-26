@@ -13,7 +13,7 @@
     "typecheck": "pnpm --filter @seo-tools/seo-agent typecheck && pnpm --filter @seo-tools/web typecheck && pnpm --filter @seo-tools/mcp typecheck",
     "lint": "pnpm --filter @seo-tools/web lint",
     "services": "node scripts/services.mjs",
-    "test": "pnpm --filter @seo-tools/seo-agent test && pnpm --filter @seo-tools/web test && pnpm --filter @seo-tools/dsh-seo test"
+    "test": "pnpm --filter @seo-tools/seo-agent test && pnpm --filter @seo-tools/web test"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

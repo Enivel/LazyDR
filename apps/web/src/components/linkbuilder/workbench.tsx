@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -16,7 +15,6 @@ import {
   Link2,
   LoaderCircle,
   MoreHorizontal,
-  MousePointerClick,
   Pencil,
   Send,
   Trash2,
@@ -562,13 +560,6 @@ export function LinkWorkbench({
                   {label}
                 </button>
               ))}
-              <Link
-                href="/publish/schemes"
-                className="flex items-center gap-1.5 rounded-md px-3 py-1 text-sm text-muted-foreground hover:text-foreground"
-              >
-                <MousePointerClick className="size-4" />
-                站点方案
-              </Link>
             </nav>
             <div className="ml-auto">
               <RunnerStatusControls ctrl={ctrl} onOpenJob={setJobId} />

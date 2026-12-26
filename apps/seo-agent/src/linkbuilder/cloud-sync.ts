@@ -566,7 +566,7 @@ export class CloudSyncClient {
     }
   }
 
-  /** 将当前本机全量共享数据（外链库、标签、黑名单、流程笔记、回放配方、HTTP 模板、公共点击方案）分批导入远程共享库（LazyDR D1）。 */
+  /** 将当前本机全量共享数据（外链库、标签、黑名单、流程笔记、回放配方、HTTP 模板）分批导入远程共享库（LazyDR D1）。 */
   async pushAll(store: LinkStore) {
     if (!this.configured) throw new Error(this.enabled ? "公共外链库尚未连接" : "公共外链库已关闭");
     if (this.restricted) throw new Error("仅公共库管理员可以导入全量数据");
@@ -581,7 +581,6 @@ export class CloudSyncClient {
       playbooks: 0,
       recipes: 0,
       httpTemplates: 0,
-      clickSchemes: 0,
     };
 
     // 1. 先同步基础词典与黑名单
@@ -624,12 +623,6 @@ export class CloudSyncClient {
     for (let i = 0; i < snap.httpTemplates.length; i += 100) {
       const r = await this.request<{ imported: Partial<typeof totals> }>("POST", "/v1/admin/import", { httpTemplates: snap.httpTemplates.slice(i, i + 100) }, 60_000);
       totals.httpTemplates += Number(r.imported.httpTemplates ?? 0);
-    }
-
-    // 7. 分批上传公共点击方案（不含项目私有方案，每批 10 条避免图片 Base64 超包）
-    for (let i = 0; i < snap.clickSchemes.length; i += 10) {
-      const r = await this.request<{ imported: Partial<typeof totals> }>("POST", "/v1/admin/import", { clickSchemes: snap.clickSchemes.slice(i, i + 10) }, 60_000);
-      totals.clickSchemes += Number(r.imported.clickSchemes ?? 0);
     }
 
     this.lastPushAt = new Date().toISOString();

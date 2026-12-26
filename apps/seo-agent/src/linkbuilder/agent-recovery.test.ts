@@ -537,6 +537,8 @@ test("人工接管前以已落盘的提交意图为准，保留现场且不再�
   store.createBatch({ name: "提交后交接", kind: "publish", hosts: ["blog.example.com"], projectIds: ["p1"] });
   const job = store.claimNextJob()!;
   const session = createFakeSession({ url: job.entryUrl, elements: [], getPageText: () => "等待人工" });
+  let pointerClicks = 0;
+  session.pointerClick = async () => { pointerClicks++; throw new Error("提交后不允许点击"); };
   let closed = false;
   session.close = async () => { closed = true; };
   await runJob(store, job, { cancelled: () => false }, {
@@ -555,7 +557,8 @@ test("人工接管前以已落盘的提交意图为准，保留现场且不再�
     },
   });
   assert.ok(closed);
-  assert.ok(store.listEvents(job.id).some(event => event.message.includes("方案回放跳过：该任务已提交过")));
+  assert.equal(pointerClicks, 0);
+  assert.ok(store.listEvents(job.id).some(event => event.message.includes("视觉点击跳过：该任务已提交过")));
   assert.equal(store.getJob(job.id)?.status, "uncertain");
   db.close();
 });

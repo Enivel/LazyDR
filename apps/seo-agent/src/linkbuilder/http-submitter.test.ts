@@ -83,8 +83,7 @@ test("runHttpDirectJob submits with prefetched text (0 LLM calls), marks live on
   let modelCalled = 0;
   let postedBody = "";
   let postedCookie = "";
-  const mockFetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = String(input);
+  const mockFetch = (async (_input: string | URL | Request, init?: RequestInit) => {
     if ((init?.method ?? "GET") === "GET") {
       if (postedBody) {
         assert.equal(new Headers(init?.headers).has("cookie"), false);

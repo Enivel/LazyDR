@@ -7,12 +7,10 @@ import { auditUncertainJobs, EVIDENCE_DIR, evidencePath, submittedVerifySweep, v
 import { readDiagnosticBundle } from "./failure-bundle.js";
 import { handleArticleRoute } from "./article-routes.js";
 import { browserManager } from "./browser.js";
-import { rankSchemes, runClickScheme } from "./click-scheme.js";
-import { closeInspector, inspectorFrame, inspectorFrameJpeg, inspectorInfo, inspectorVisualAction, inspectorEval, inspectorCdp, inspectorSnapshot, inspectorPointerClick, inspectorInput, inspectorNavigate, inspectorReplay, inspectorRefresh, isStreamMuted, openInspector, sweepInspectors } from "./inspector.js";
 import { cloudSync } from "./cloud-sync.js";
 import { captureProjectMedia, isValidMediaFileName, mediaFilePath, mediaMimeType, readProjectMedia, saveUploadedMedia } from "./media.js";
 import { callJsonModel, modelInfo } from "./model.js";
-import { modelEndpoint, publicModelConfig, readModelConfig, saveModelConfig } from "../config/model-config.js";
+import { publicModelConfig, readModelConfig, saveModelConfig } from "../config/model-config.js";
 import { blockedRecheckQueue, prescreenQueue, prescreenSite } from "./prescreen.js";
 import { classifyAndSaveSite, getClassifierBudgetUsd, getClassifierSpendUsd, isClassifierBudgetExhausted, setClassifierBudgetUsd, siteIntelligenceQueue } from "./site-classifier.js";
 import { siteMetricsEnricher } from "./site-metrics.js";
@@ -88,7 +86,6 @@ async function streamMjpeg(
   response: ServerResponse,
   opts: {
     isAlive?: () => boolean;
-    isMuted: () => boolean;
     nextFrame: () => Promise<Buffer>;
     waitDelay?: (ms: number) => Promise<void>;
     lastActivityAt?: () => number;
@@ -116,10 +113,6 @@ async function streamMjpeg(
 
   while (!closed) {
     if (opts.isAlive && !opts.isAlive()) break;
-    if (opts.isMuted()) {
-      await sleep(60);
-      continue;
-    }
     const frameStarted = Date.now();
     try {
       const jpeg = await opts.nextFrame();
@@ -340,7 +333,7 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       if (method === "GET" && !id) return reply(response, 200, publicModelConfig(await readModelConfig())), true;
       if (method === "PUT" && !id) {
         const input = z.object({
-          provider: z.enum(["openai", "dsh"]).optional(),
+          provider: z.literal("openai").optional(),
           baseUrl: z.string().trim().max(500).optional(),
           apiKey: z.string().max(400).optional(),
           model: z.string().trim().max(160).optional(),
@@ -412,7 +405,7 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       }
       if (method === "POST" && id === "test") {
         const input = z.object({
-          provider: z.enum(["openai", "dsh"]).optional(),
+          provider: z.literal("openai").optional(),
           baseUrl: z.string().trim().max(500).optional(),
           apiKey: z.string().max(400).optional(),
           model: z.string().trim().max(160).optional(),
@@ -421,19 +414,16 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
         const provider = input.provider ?? saved.provider;
         const savedBase = saved.baseUrl.replace(/\/+$/, "");
         const cleanBase = (input.baseUrl || savedBase).replace(/\/+$/, "");
-        if (provider === "openai") {
-          if (!/^https?:\/\/[^\s]+$/i.test(cleanBase)) {
-            return reply(response, 400, { ok: false, ms: 0, error: "接口地址必须是 http(s) 完整 URL" }), true;
-          }
-          if (cleanBase !== savedBase && !input.apiKey?.trim()) {
-            return reply(response, 400, { ok: false, ms: 0, error: "更换接口地址时请填写新服务的 API Key" }), true;
-          }
+        if (!/^https?:\/\/[^\s]+$/i.test(cleanBase)) {
+          return reply(response, 400, { ok: false, ms: 0, error: "接口地址必须是 http(s) 完整 URL" }), true;
+        }
+        if (cleanBase !== savedBase && !input.apiKey?.trim()) {
+          return reply(response, 400, { ok: false, ms: 0, error: "更换接口地址时请填写新服务的 API Key" }), true;
         }
         const apiKey = input.apiKey?.trim() || (cleanBase !== savedBase ? "" : saved.apiKey);
         const model = input.model || saved.model;
         const testConfig = { provider, baseUrl: cleanBase, apiKey, model, unrestricted: saved.unrestricted };
-        const reportedModel = provider === "dsh" ? "dsh 当前模型" : model;
-        const endpoint = modelEndpoint(testConfig);
+        const endpoint = testConfig.baseUrl;
         const startedAt = Date.now();
         try {
           // 走真实的 callJsonModel，无限制模式的注入也会一起被验证；直接测试当前传入的未保存草稿，不落库
@@ -443,9 +433,9 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
             enableThinking: false,
             configOverride: testConfig,
           });
-          return reply(response, 200, { ok: true, ms: Date.now() - startedAt, model: reportedModel, endpoint, unrestricted: testConfig.unrestricted, sample }), true;
+          return reply(response, 200, { ok: true, ms: Date.now() - startedAt, model, endpoint, unrestricted: testConfig.unrestricted, sample }), true;
         } catch (error) {
-          return reply(response, 200, { ok: false, ms: Date.now() - startedAt, model: reportedModel, endpoint, unrestricted: testConfig.unrestricted, error: error instanceof Error ? error.message : String(error) }), true;
+          return reply(response, 200, { ok: false, ms: Date.now() - startedAt, model, endpoint, unrestricted: testConfig.unrestricted, error: error instanceof Error ? error.message : String(error) }), true;
         }
       }
     }
@@ -468,148 +458,6 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       }
       if (method === "POST" && id === "push-all") {
         return reply(response, 200, await cloudSync.pushAll(store)), true;
-      }
-    }
-    // ---------- 方案编排器（打开网址 → 框选 → 试跑） ----------
-    if (resource === "inspector") {
-      if (method === "POST" && id === "open") {
-        const input = z.object({ url: webUrl }).parse(await body());
-        return reply(response, 200, await openInspector(input.url)), true;
-      }
-      if (id && method === "GET" && action === "frame") {
-        const png = await inspectorFrame(id);
-        response.writeHead(200, { "Content-Type": "image/png", "Content-Length": png.length, "Cache-Control": "no-store" });
-        response.end(png);
-        return true;
-      }
-      if (id && method === "GET" && action === "snapshot") return reply(response, 200, await inspectorSnapshot(id, url.searchParams.get("part") || undefined)), true;
-      if (id && method === "GET" && !action) return reply(response, 200, inspectorInfo(id)), true;
-      if (id && method === "POST" && action === "navigate") {
-        const input = z.object({ url: webUrl }).parse(await body());
-        return reply(response, 200, await inspectorNavigate(id, input.url)), true;
-      }
-      if (id && method === "POST" && action === "refresh") return reply(response, 200, await inspectorRefresh(id)), true;
-      if (id && method === "GET" && action === "stream") {
-        return await streamMjpeg(request, response, {
-          isAlive: () => {
-            try { inspectorInfo(id); return true; } catch { return false; }
-          },
-          isMuted: () => isStreamMuted(id),
-          nextFrame: () => inspectorFrameJpeg(id, 55),
-          targetActiveMs: 50,
-          targetIdleMs: 150,
-        });
-      }
-      if (id && method === "POST" && action === "eval") {
-        const input = z.object({ expr: z.string().max(2000) }).parse(await body());
-        return reply(response, 200, { value: await inspectorEval(id, input.expr) }), true;
-      }
-      if (id && method === "POST" && action === "pointer-click") {
-        const input = z.object({ x: z.number(), y: z.number(), wander: z.boolean().optional() }).parse(await body());
-        return reply(response, 200, await inspectorPointerClick(id, input.x, input.y, Boolean(input.wander))), true;
-      }
-      if (id && method === "POST" && action === "cdp") {
-        const input = z.object({ method: z.string().max(80), params: z.record(z.string(), z.unknown()).optional() }).parse(await body());
-        return reply(response, 200, { value: await inspectorCdp(id, input.method, input.params ?? {}) }), true;
-      }
-      if (id && method === "POST" && action === "visual") {
-        const input = z.object({
-          mode: z.enum(["step1", "step2_only", "step2_full", "step3_only", "act"]),
-          anchorTemplateDataUrl: z.string().max(4_000_000).optional(),
-          anchorTemplateScale: z.number().min(0.25).max(4).optional(),
-          anchorMinScore: z.number().min(0.3).max(0.99).optional(),
-          secondaryTemplateDataUrl: z.string().max(4_000_000).optional(),
-          secondaryTemplateScale: z.number().min(0.25).max(4).optional(),
-          targetMinScore: z.number().min(0.3).max(0.99).optional(),
-          successTemplateDataUrl: z.string().max(4_000_000).optional(),
-          successTemplateScale: z.number().min(0.25).max(4).optional(),
-          successMinScore: z.number().min(0.3).max(0.99).optional(),
-          roi: z.object({ fromLeft: z.number(), fromTop: z.number(), width: z.number(), height: z.number() }).optional(),
-          targetOffsetX: z.number().optional(),
-          targetOffsetY: z.number().optional(),
-          anchorDisappear: z.boolean().optional(),
-          targetDisappear: z.boolean().optional(),
-          successAppear: z.boolean().optional(),
-          verifyDelayMs: z.number().min(0).max(5000).optional(),
-          verifyTimeoutMs: z.number().min(200).max(15000).optional(),
-          verifyIntervalMs: z.number().min(50).max(1000).optional(),
-          verifyMaxRetries: z.number().min(0).max(5).optional(),
-        }).parse(await body());
-        return reply(response, 200, await inspectorVisualAction(id, input)), true;
-      }
-      if (id && method === "POST" && action === "input") {
-        const input = z.object({ events: z.array(z.record(z.string(), z.unknown())).max(200), pace: z.boolean().optional() }).parse(await body());
-        return reply(response, 200, await inspectorInput(id, input.events, Boolean((input as { pace?: boolean }).pace))), true;
-      }
-      if (id && method === "POST" && action === "replay") {
-        const input = z.object({
-          anchorPng: z.string().min(40).max(4_000_000),
-          secondaryPng: z.string().max(4_000_000).nullish(),
-          successPng: z.string().max(4_000_000).nullish(),
-          anchorDisappear: z.boolean().default(false),
-          targetDisappear: z.boolean().default(false),
-          roi: z.object({ fromLeft: z.number(), fromTop: z.number(), width: z.number(), height: z.number() }).nullish(),
-          minScore: z.number().min(0.3).max(0.99).default(0.7),
-          offsetX: z.number().min(-2000).max(2000).default(0),
-          offsetY: z.number().min(-2000).max(2000).default(0),
-          click: z.boolean().default(true),
-        }).parse(await body());
-        return reply(response, 200, await inspectorReplay(id, input)), true;
-      }
-      if (id && method === "DELETE") {
-        await closeInspector(id);
-        return reply(response, 200, { ok: true }), true;
-      }
-    }
-    // ---------- 站点点击方案 ----------
-    if (resource === "click-schemes") {
-      if (method === "GET" && !id) {
-        const host = url.searchParams.get("siteHost");
-        const projectId = url.searchParams.get("projectId");
-        return reply(response, 200, { schemes: store.listClickSchemes({ siteHost: host, projectId }) }), true;
-      }
-      if (method === "POST" && !id) {
-        const input = z.object({
-          id: z.number().int().positive().optional(),
-          name: z.string().trim().min(1).max(80),
-          siteHost: z.string().max(200).nullish(),
-          projectId: z.string().max(80).nullish(),
-          matchKind: z.string().max(40).nullish(),
-          matchReason: z.string().max(200).nullish(),
-          anchorPng: z.string().min(40).max(4_000_000),
-          anchorScale: z.number().min(0.25).max(4).default(1),
-          secondaryPng: z.string().max(4_000_000).nullish(),
-          successPng: z.string().max(4_000_000).nullish(),
-          anchorDisappear: z.boolean().default(false),
-          targetDisappear: z.boolean().default(false),
-          roi: z.object({ fromLeft: z.number(), fromTop: z.number(), width: z.number(), height: z.number() }).nullish(),
-          minScore: z.number().min(0.3).max(0.99).default(0.72),
-          offsetX: z.number().min(-2000).max(2000).default(0),
-          offsetY: z.number().min(-2000).max(2000).default(0),
-          action: z.enum(["click", "dblclick", "drag"]).default("click"),
-          enabled: z.boolean().default(true),
-        }).parse(await body());
-        return reply(response, 200, store.saveClickScheme(input)), true;
-      }
-      if (method === "DELETE" && id) {
-        store.deleteClickScheme(Number(id));
-        return reply(response, 200, { ok: true }), true;
-      }
-      if (method === "POST" && id && action === "try") {
-        const input = z.object({ url: webUrl }).parse(await body());
-        const scheme = store.getClickScheme(Number(id));
-        if (!scheme) return reply(response, 404, { error: "方案不存在" }), true;
-        const host = new URL(input.url).hostname;
-        const session = await browserManager.newSession([host], { kind: "inspector", label: host, purpose: "方案试跑" });
-        try {
-          await session.goto(input.url);
-          await session.settle(800);
-          const result = await runClickScheme(session, scheme);
-          store.recordClickSchemeResult(scheme.id, result.hit && result.clicked);
-          return reply(response, 200, result), true;
-        } finally {
-          await session.close().catch(() => undefined);
-        }
       }
     }
     if (method === "GET" && resource === "stats" && !id) return reply(response, 200, store.getStats()), true;
@@ -685,7 +533,6 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       if (method === "POST" && action === "cleanup" && !subId) {
         if (!browserManager.supportsSpaceManagement) throw new Error("当前浏览器驱动不支持 Ego 窗口清理");
         const input = z.object({ includePinned: z.boolean().optional() }).parse(await body());
-        sweepInspectors();
         const res = await browserManager.cleanupZombieSpaces({
           includePinned: Boolean(input.includePinned),
           waitForCreating: true,
@@ -1239,7 +1086,7 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       if (method === "POST" && id && action) {
         const next = { pause: "paused", resume: "running", stop: "stopped" }[action] as "paused" | "running" | "stopped" | undefined;
         if (!next) return reply(response, 404, { error: "未知操作" }), true;
-        const batch = store.setBatchStatus(id, next);
+        store.setBatchStatus(id, next);
         if (next === "running") {
           store.replenishBatch(id);
           if (linkRunner.status().enabled) linkRunner.setEnabled(true);
@@ -1401,7 +1248,6 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       if (id && method === "GET" && action === "stream") {
         return await streamMjpeg(request, response, {
           isAlive: () => linkRunner.isJobLive(id),
-          isMuted: () => false,
           nextFrame: () => linkRunner.jobFrameJpeg(id, 55),
           waitDelay: (ms) => linkRunner.waitForJobFrame(id, ms),
           lastActivityAt: () => linkRunner.lastJobInputAt(id),

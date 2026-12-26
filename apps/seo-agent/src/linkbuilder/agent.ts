@@ -58,14 +58,14 @@ import {
   summarizeRunAttempt,
   type HumanTraceEvent,
 } from "./human-trace.js";
-import { describePointerTrace, rankSchemes, runClickScheme } from "./click-scheme.js";
+import { describePointerTrace } from "./pointer-click.js";
 import { generateAttachmentFile } from "./doc-generator.js";
 import { markdownToPlain } from "./markdown.js";
 import { formatApiEndpointNote, isNoiseNetworkUrl, summarizeSubmitNetworkForModel, type CapturedSubmitRequest } from "./network-capture.mjs";
 import { formatEgoControlError, isControlInterruptedError, isPermissionPromptError } from "./ego-session-guards.mjs";
 import { BLOCK_CODES, type Article, type ArticlePublishMode, type BlockCode, type BoostLink, type CampaignGoal, type Job, type Project, type Site, type SiteAttributes } from "./types.js";
 import { generatePassword, Vault } from "./vault.js";
-import { checkPublicLink, verifiedPages, extractHtmlTitleAndExcerpt, relKind, squashText, type CheckLinkOptions, type LinkCheck } from "./verify.js";
+import { checkPublicLink, verifiedPages, extractHtmlTitleAndExcerpt, relKind, type CheckLinkOptions, type LinkCheck } from "./verify.js";
 import { proxyFetch } from "./proxy-fetch.js";
 import { SUBMISSION_RECEIPT, submissionPageReason } from "./submission-page.js";
 import { directoryAdvanceReason, directoryIdentityInputReason, inspectDirectoryDraft, isDemoField, isProjectDemo } from "./directory-draft-guard.js";
@@ -198,7 +198,7 @@ async function tryVisionPointer(input: {
   onDiagnostic?: (diag: { detail: string; point?: { x: number; y: number }; coarse?: { x: number; y: number }; viewport: { width: number; height: number } }) => Promise<void>;
 }): Promise<{ x: number; y: number } | null> {
   const { session, snapshot, log } = input;
-  // 与 tryClickSchemes 同一条硬规则：提交意图一旦落盘，只允许核验，不允许再点任何东西
+  // 提交意图一旦落盘，只允许核验，不允许再点任何东西
   if (input.submissionIntentAt) {
     log("视觉点击跳过：该任务已提交过，不做任何点击", "warn");
     return null;
@@ -275,55 +275,6 @@ async function tryVisionPointer(input: {
   }
   input.state.set(urlKey, { count: used.count + 1, points: [...used.points, { x: result.x, y: result.y }] });
   return { x: result.x, y: result.y };
-}
-
-async function tryClickSchemes(input: {
-  store: LinkStore;
-  session: IBrowserSession;
-  job: Job;
-  action: { kind: string; instruction: string };
-  log: (message: string, level?: "info" | "warn" | "error") => void;
-}): Promise<boolean> {
-  const { store, session, job, action, log } = input;
-  if (job.submissionIntentAt) {
-    log("方案回放跳过：该任务已提交过，不做任何点击", "warn");
-    return false;
-  }
-  if (!session.pointerClick) return false;
-
-  const schemes = rankSchemes(
-    store.listClickSchemes({ siteHost: job.sourceHost, projectId: job.projectId, enabledOnly: true }),
-    { siteHost: job.sourceHost, projectId: job.projectId, kind: action.kind, reason: action.instruction },
-  );
-  if (!schemes.length) return false;
-
-  for (const scheme of schemes.slice(0, 2)) {
-    try {
-      const beforeUrl = await session.currentUrl().catch(() => "");
-      const beforeText = await session.pageText().catch(() => "");
-      const result = await runClickScheme(session, scheme);
-      log(`方案「${scheme.name}」：${result.detail}`, result.hit ? "info" : "warn");
-      if (!result.hit || !result.clicked) {
-        store.recordClickSchemeResult(scheme.id, false);
-        continue;
-      }
-      await session.wait(700);
-      // 配了验收条件就以图像验收为准；没配再看 URL / 文本有没有变化
-      const afterUrl = await session.currentUrl().catch(() => "");
-      const afterText = await session.pageText().catch(() => "");
-      const changed = result.verified ?? (beforeUrl !== afterUrl || beforeText !== afterText);
-      store.recordClickSchemeResult(scheme.id, changed);
-      if (changed) {
-        log(`方案「${scheme.name}」执行后页面状态已变化，继续执行`, "info");
-        return true;
-      }
-      log(`方案「${scheme.name}」执行后页面无变化，转人工处理`, "warn");
-    } catch (err) {
-      store.recordClickSchemeResult(scheme.id, false);
-      log(`方案「${scheme.name}」执行失败：${err instanceof Error ? err.message : String(err)}`, "warn");
-    }
-  }
-  return false;
 }
 
 export const EVIDENCE_DIR = resolve(appRoot, "data/publish-evidence");
@@ -1458,7 +1409,7 @@ export async function runJob(store: LinkStore, job: Job, control: AgentControl, 
   const values: SlotValues | null = project
     ? slotValues(project, taskIdentity.email, taskIdentity.displayName, taskIdentity.usernameHint)
     : null;
-  const recorder = values ? new RecipeRecorder(values) : null;
+  const recorder = values ? new RecipeRecorder() : null;
   type ReplayState = { recipe: Recipe; total: number; executed: number; completed: boolean; abortReason?: string; remaining: string[]; isTemplate?: boolean; templateHost?: string };
   let replay = null as ReplayState | null;
   let replayLast = "";
@@ -2550,19 +2501,6 @@ export async function runJob(store: LinkStore, job: Job, control: AgentControl, 
             sameUrlWaits.delete(waitUrlKey);
             cloudflareWaitsByUrl.delete(waitUrlKey);
             history.push({ step, action: "系统自动点击人机验证框", result: `已按脚本自动在 (${visionHit.x.toFixed(0)},${visionHit.y.toFixed(0)}) 点击验证框，页面状态已变化，继续观察` });
-            break;
-          }
-          // 站点方案：配置过定位模板就按方案回放一次（截图 → 定位 → 点击）。
-          // 只点一次、只点配置过的位置；页面状态没变化就当没命中，照常进入后续流程。
-          const recovered = await tryClickSchemes({ store, session, job: currentJob, action, log });
-          if (recovered) {
-            maxSteps += 4;
-            consecutiveWaits = 0;
-            rejectedWaits = 0;
-            lastWaitUrl = "";
-            sameUrlWaits.delete(waitUrlKey);
-            cloudflareWaitsByUrl.delete(waitUrlKey);
-            history.push({ step, action: `scheme_replay ${action.kind}`, result: "已按站点方案执行一次点击，页面状态发生变化，继续观察" });
             break;
           }
           // 无人值守模式：不挂起页面等待人工，直接按对应原因码跳过该站点。

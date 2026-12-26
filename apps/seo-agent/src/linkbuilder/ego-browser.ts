@@ -15,7 +15,7 @@ import type { CheckLinkOptions, LinkCheck } from "./verify.js";
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const BRIDGE_SCRIPT_PATH = resolve(currentDir, "ego-bridge-script.mjs");
 
-export type SessionKind = "task" | "pool" | "inspector" | "profile" | "verify" | "login" | "probe";
+export type SessionKind = "task" | "pool" | "profile" | "verify" | "login" | "probe";
 
 export type SessionCreateOptions = {
   kind?: SessionKind;

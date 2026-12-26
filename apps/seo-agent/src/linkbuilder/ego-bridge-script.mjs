@@ -1091,7 +1091,7 @@ async function captureCompressedScreenshot(page, opts = {}) {
   const uploadUrl = opts.uploadUrl || null;
   const returnBase64 = Boolean(opts.returnBase64);
   const explicitFormat = opts.format ? String(opts.format).toLowerCase() : null;
-  // 兼容本地旧调用方（如 inspector.ts 检查 PNG 魔数）：未显式指定格式且本地输出 .png 时保持 PNG
+  // 未显式指定格式且本地输出 .png 时保持 PNG
   const targetFormat = explicitFormat
     || (outputPath && !uploadUrl && /\.png$/i.test(outputPath) ? "png" : "webp");
   const quality = Math.max(30, Math.min(98, Number(opts.quality ?? (targetFormat === "webp" ? 85 : 85))));
@@ -1503,7 +1503,7 @@ const handlers = {
   async "session.create"({ label, kind = "task", purpose = null, pooled = false, blockImages = false, fastBlocking = true, pageGuards = true }) {
     const seq = ++sessionSeq;
     const id = `ego-${seq}-${Date.now().toString(36)}`;
-    const safeKind = ["task", "pool", "inspector", "profile", "verify", "login", "probe"].includes(kind) ? kind : "task";
+    const safeKind = ["task", "pool", "profile", "verify", "login", "probe"].includes(kind) ? kind : "task";
     const safeLabel = String(label || id).slice(0, 40);
     const poolEnabled = Boolean(pooled) && safeKind === "task" && process.env.PUBLISH_EGO_POOL !== "false";
     let task;

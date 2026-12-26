@@ -89,6 +89,12 @@ test("production local entry serves full admin without credentials, and standard
   assert.match(home.text, /本地管理员/);
   assert.doesNotMatch(home.text, /找站与采集/);
   assert.equal(home.headers["set-cookie"], undefined);
+  assert.equal(home.headers["content-security-policy"], "frame-ancestors 'self'");
+  const externalFrame = await call(port, "/publish", { headers: {
+    "sec-fetch-site": "same-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe",
+    referer: "http://127.0.0.1:3081/",
+  } });
+  assert.equal(externalFrame.status, 403);
   const me = await call(port, "/api/auth/me");
   assert.deepEqual(JSON.parse(me.text), { mode: "local", role: "admin", isAdmin: true, authenticated: false, tenant: null });
   assert.equal(me.headers["set-cookie"], undefined);

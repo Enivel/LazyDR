@@ -10,11 +10,8 @@ import { UNRESTRICTED_CAPTCHA_PROMPT } from "./unrestricted-prompt.js";
  * 无限制模式打开时给系统提示词前面接一段「先自己解决验证码」的指令。
  */
 
-export type ModelProvider = "openai" | "dsh";
-
 export type ModelConfig = {
-  /** openai = 任何 OpenAI 兼容端点（本机桥、magpie、官方）；dsh = 走 dsh 插件桥 /seo/plan */
-  provider: ModelProvider;
+  provider: "openai";
   baseUrl: string;
   apiKey: string;
   model: string;
@@ -35,9 +32,10 @@ const META_KEY = "model.config";
 
 function envDefaults(): ModelConfig {
   return {
-    provider: process.env.PUBLISH_MODEL_PROVIDER === "dsh" ? "dsh" : "openai",
+    provider: "openai",
     baseUrl: (process.env.DEEPSEEK_BASE_URL ?? "https://api.deepseek.com").replace(/\/+$/, ""),
-    apiKey: process.env.DEEPSEEK_API_KEY ?? "",
+    apiKey: !process.env.PUBLISH_MODEL_PROVIDER || process.env.PUBLISH_MODEL_PROVIDER === "openai"
+      ? process.env.DEEPSEEK_API_KEY ?? "" : "",
     model: process.env.PUBLISH_MODEL ?? "deepseek-chat",
     unrestricted: process.env.PUBLISH_UNRESTRICTED === "true",
   };
@@ -52,7 +50,7 @@ function sanitize(input: Partial<ModelConfig>, base: ModelConfig): ModelConfig {
   const model = String(input.model ?? base.model).trim();
   if (!model) throw new Error("模型名称不能为空");
   return {
-    provider: input.provider === "dsh" ? "dsh" : "openai",
+    provider: "openai",
     baseUrl,
     apiKey: typeof input.apiKey === "string" ? input.apiKey.trim() : base.apiKey,
     model,
@@ -71,8 +69,13 @@ export async function readModelConfig(): Promise<ModelConfig> {
     const base = envDefaults();
     try {
       const raw = (await getSeoDatabase()).links.getMeta(META_KEY);
-      const saved = raw ? (JSON.parse(raw) as Partial<ModelConfig>) : null;
-      cached = saved && typeof saved === "object" ? sanitize(saved, base) : base;
+      const saved = raw ? (JSON.parse(raw) as Partial<Omit<ModelConfig, "provider">> & { provider?: string }) : null;
+      // 旧版外部插件的配置不能静默切换到直连接口或复用它保存的密钥。
+      if (saved?.provider && saved.provider !== "openai") {
+        cached = { ...base, apiKey: "" };
+      } else {
+        cached = saved && typeof saved === "object" ? sanitize({ ...saved, provider: "openai" }, base) : base;
+      }
     } catch {
       // 库还没就绪或存档损坏时退回环境变量，不阻塞模型调用
       cached = base;
@@ -93,11 +96,6 @@ export async function saveModelConfig(patch: Partial<ModelConfig>): Promise<Mode
 export function resetModelConfigCache() {
   cached = null;
   loading = null;
-}
-
-export function modelEndpoint(config: ModelConfig): string {
-  if (config.provider === "dsh") return (process.env.SEO_DSH_URL ?? "http://127.0.0.1:3081").replace(/\/+$/, "");
-  return config.baseUrl;
 }
 
 export function maskApiKey(apiKey: string): string {
@@ -125,7 +123,7 @@ export function publicModelConfig(config: ModelConfig): PublicModelConfig {
     unrestricted: config.unrestricted,
     apiKeySet: Boolean(config.apiKey),
     apiKeyMasked: maskApiKey(config.apiKey),
-    endpoint: modelEndpoint(config),
+    endpoint: config.baseUrl,
     promptPreview: unrestrictedPreamble(config),
   };
 }

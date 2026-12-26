@@ -27,7 +27,8 @@ test("agent's listener rejects cross-origin/proxied callers before reaching rout
   });
   assert.equal(await http(), 200);
   assert.equal(await http({ host: `localhost:${port}` }), 200);
-  assert.equal(await http({ origin: "http://127.0.0.1:3081" }), 200);
+  assert.equal(await http({ origin: `http://127.0.0.1:${process.env.SEO_LOCAL_WEB_PORT ?? "3100"}` }), 200);
+  assert.equal(await http({ origin: "http://127.0.0.1:3081" }), 403);
   assert.equal(await http({ host: `not-loopback.test:${port}` }), 403);
   assert.equal(await http({ "x-forwarded-for": "192.0.2.10" }), 403);
   assert.equal(await http({ origin: "https://not-loopback.test" }), 403);

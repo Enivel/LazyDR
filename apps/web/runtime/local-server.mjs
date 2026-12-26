@@ -15,9 +15,6 @@ function readPort(value, label) {
 const webPort = readPort(process.env.SEO_LOCAL_WEB_PORT ?? "3100", "SEO_LOCAL_WEB_PORT");
 const apiPort = readPort(process.env.SEO_LOCAL_AGENT_PORT ?? "4111", "SEO_LOCAL_AGENT_PORT");
 const hosts = new Set(loopbackNames.map((host) => `${host}:${webPort}`));
-// Existing dsh workbench embeds our page; this doesn't grant cross-origin API access.
-const dshPort = readPort(process.env.SEO_LOCAL_DSH_PORT ?? "3081", "SEO_LOCAL_DSH_PORT");
-const dshOrigins = loopbackNames.map((host) => `http://${host}:${dshPort}`);
 const forwarded = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port", "cf-connecting-ip", "x-real-ip"];
 const dev = process.argv.includes("--dev");
 process.env.NODE_ENV = dev ? "development" : "production";
@@ -43,7 +40,7 @@ function send(res, status, body, headers = {}) {
 }
 
 const server = createServer((req, res) => {
-  const { host, origin, referer } = req.headers;
+  const { host, origin } = req.headers;
   const site = req.headers["sec-fetch-site"];
   const method = req.method;
   const readOnly = method === "GET" || method === "HEAD";
@@ -56,12 +53,8 @@ const server = createServer((req, res) => {
   const serverOrigin = `http://${host}`;
   const url = new URL(req.url, serverOrigin);
   const path = url.pathname;
-  const dshFrame = readOnly && req.headers["sec-fetch-mode"] === "navigate" &&
-    req.headers["sec-fetch-dest"] === "iframe" &&
-    (path === "/" || path === "/publish") &&
-    dshOrigins.some((source) => referer?.startsWith(source + "/"));
   if ((origin && origin !== serverOrigin) ||
-      (!dshFrame && site && site !== "none" && site !== "same-origin")) {
+      (site && site !== "none" && site !== "same-origin")) {
     return send(res, 403, { error: "拒绝跨站访问本地管理后台" });
   }
   if (!readOnly && method !== "DELETE" &&
@@ -71,7 +64,7 @@ const server = createServer((req, res) => {
 
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Content-Security-Policy", `frame-ancestors 'self' ${dshOrigins.join(" ")}`);
+  res.setHeader("Content-Security-Policy", "frame-ancestors 'self'");
   if (readOnly && (path === "/login" || path === "/auth/connect")) {
     return send(res, 303, "", { Location: "/" });
   }
