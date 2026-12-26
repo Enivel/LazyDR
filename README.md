@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/lazydr.png" alt="LazyDR, a self-hosted backlink workbench" width="100%">
+  <a href="docs/lazydr.png"><img src="https://cdn.jsdelivr.net/gh/Enivel/LazyDR@2455328776e79d998a004b4c64a1f4479f54304d/docs/lazydr.png" alt="LazyDR, a self-hosted backlink workbench" width="100%"></a>
 </p>
 
 <div align="center">
@@ -12,9 +12,9 @@
 
 **Source available for noncommercial use only.** The [PolyForm Noncommercial License 1.0.0](LICENSE) applies to the self-hosted edition. Commercial use is not permitted under this license.
 
-Run a backlink workbench on your own machine. Organize projects, find submission forms, automate authorized submissions in a browser, and check whether links actually went live. Successful runs become reusable **playbooks** and **replays**. The interface is currently in Chinese.
+Run a backlink workbench on your own machine. Organize projects, find submission forms, use [Ego Lite](https://lite.ego.app/) to publish on sites where you have permission, and check whether links went live. Successful runs become reusable **playbooks** and **replays**. The interface is currently in Chinese.
 
-A directory may ask for a product name, homepage and description. LazyDR can remember the sequence of fields and the final button. When you use the same directory for another project, LazyDR fills those slots with the new project's details. If the site changes, the browser agent can take over from the current page.
+A directory may ask for a product name, homepage and description. LazyDR can remember the sequence of fields and the final button. When you use the same directory for another project, LazyDR fills those slots with the new project's details. If the site changes, the agent can continue from the current page in Ego.
 
 ## Quick start
 
@@ -33,23 +33,18 @@ Open [127.0.0.1:3100](http://127.0.0.1:3100). The first start builds the web app
 
 ### Run your first project
 
-1. In **设置 → 模型与 API 配置**, choose your model endpoint and key for AI tasks. You supply your own model access.
-2. Choose a browser. The default driver expects a separately installed `ego-browser` command with `nodejs` support. For Chrome, copy [the example](apps/seo-agent/.env.example) to `apps/seo-agent/.env.local` and set the two values below. Restart after editing the file.
+1. Install [Ego Lite](https://lite.ego.app/) on the same computer, complete its setup and keep it open. LazyDR connects to Ego automatically. Run `ego-browser skill` in a new terminal to check that its command is available.
+2. In **设置 → 模型与 API 配置**, enter your model endpoint, model name and key, then test the connection. If a site requires Google sign-in, sign in through Ego when prompted.
 3. Create a project under **项目**. Add a site you have permission to use in **外链库管理**. Start with an exploration task to inspect the form without submitting. A publishing task can make a real public submission.
-4. Review the result, including any moderation or human verification step. A submitted form and a verified live backlink are tracked separately.
+4. Complete any manual verification in Ego and resume the task in LazyDR. The workbench tracks submission, pending moderation and verified links separately.
 
-```dotenv
-PUBLISH_BROWSER_DRIVER=playwright
-PUBLISH_CHROME_EXECUTABLE="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-```
-
-Use the actual path to your installed browser. Set `PUBLISH_ACCOUNT_EMAIL` to your own account for sites that need it. Use the dedicated browser profile for sign-in. Some discovery and metrics features also require a separately configured DataForSEO CLI and may incur charges.
+If you use multiple Google accounts in Ego, you can set `PUBLISH_ACCOUNT_EMAIL` in `apps/seo-agent/.env.local` to select one. See the [configuration example](apps/seo-agent/.env.example). Some discovery and metrics features require a separately configured DataForSEO CLI and may incur charges. [AI site classification](CONTRIBUTING.md#optional-site-classification) has its own requirements.
 
 ## Community catalog
 
 Toggle **设置 → 公共外链库** for all projects on this installation. You can reuse public site information, instructions and successful replay steps. While connected, you also contribute filtered updates. Keep identifying details out of free-text notes, labels and examples. Turning sharing off stops future catalog traffic and leaves the local workflow available. It does not recall previous contributions. The local miner checks public dev.to and Show HN feeds separately. [Manage those requests](PRIVACY.md#other-connections-and-storage).
 
-![Community library controls and data scope](docs/community-library.png)
+[![Community library controls and data scope](https://cdn.jsdelivr.net/gh/Enivel/LazyDR@2455328776e79d998a004b4c64a1f4479f54304d/docs/community-library.png)](docs/community-library.png)
 
 ## Local AI tools
 

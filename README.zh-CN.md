@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/lazydr.png" alt="LazyDR 自部署外链工作台" width="100%">
+  <a href="docs/lazydr.png"><img src="https://cdn.jsdelivr.net/gh/Enivel/LazyDR@2455328776e79d998a004b4c64a1f4479f54304d/docs/lazydr.png" alt="LazyDR 自部署外链工作台" width="100%"></a>
 </p>
 
 <div align="center">
@@ -12,9 +12,9 @@
 
 **源码公开，仅限非商业用途。** 自部署版采用 [PolyForm Noncommercial 1.0.0](LICENSE)，不允许商用。
 
-在自己的电脑上管理项目、寻找可以提交的站点、用浏览器完成授权发布，再核验链接是否真正上线。一次成功的操作可以保存为**站点笔记和可回放流程**。
+在自己的电脑上管理项目、寻找可以提交的站点，用 [Ego Lite 浏览器](https://lite.ego.app/) 完成授权发布，再核验链接是否真正上线。一次成功的操作可以保存为**站点笔记和可回放流程**。
 
-例如，某个目录站要求先填产品名、网址和简介，再选择分类并提交。LazyDR 会记住按钮、字段和顺序。下一个项目复用这套流程时，工作台在本机填入新项目的资料。页面改版导致某一步对不上时，浏览器助手会从当前页面接着处理。
+例如，某个目录站要求先填产品名、网址和简介，再选择分类并提交。LazyDR 会记住按钮、字段和顺序。下一个项目复用这套流程时，工作台在本机填入新项目的资料。页面改版导致某一步对不上时，助手会从 Ego 当前打开的页面接着处理。
 
 ## 快速开始
 
@@ -33,23 +33,18 @@ pnpm services
 
 ## 跑通第一个项目
 
-1. 在 **设置 → 模型与 API 配置** 填写自己的模型接口、模型名与密钥，测试连通性。AI 任务需要可用的模型服务。
-2. 选择浏览器。默认驱动要求单独安装支持 `nodejs` 的 `ego-browser`。直接使用 Chrome 时，可以把[配置示例](apps/seo-agent/.env.example)复制为 `apps/seo-agent/.env.local`，加入下方配置，然后重启服务。
+1. 在运行工作台的电脑上安装 [Ego Lite 浏览器](https://lite.ego.app/)，完成首次设置并保持运行。LazyDR 会自动连接 Ego，无需选择浏览器或配置路径。可在新终端运行 `ego-browser skill` 检查命令是否可用。
+2. 在 **设置 → 模型与 API 配置** 填写模型接口、模型名与密钥，测试连通性。站点要求 Google 登录时，按提示在 Ego 里登录。
 3. 在 **项目** 中添加一个有权管理的项目，在 **外链库管理** 中加入一个允许提交的站点。第一次建议先执行探索，检查表单和要求。执行发布任务会实际向目标网站提交内容。
-4. 查看结果。等待审核、已提交和已核验上线是不同状态。遇到需要本人验证的步骤，可在专用浏览器完成后继续。
+4. 遇到需要本人验证的步骤，在 Ego 里完成后回到工作台继续。工作台会分别显示已提交、等待审核和已核验上线等状态。
 
-```dotenv
-PUBLISH_BROWSER_DRIVER=playwright
-PUBLISH_CHROME_EXECUTABLE="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-```
-
-浏览器路径请按实际安装位置填写。需要指定登录账号时，将 `PUBLISH_ACCOUNT_EMAIL` 设为自己的邮箱，并在专用浏览器中登录。部分站点发现与指标功能需要另外配置 DataForSEO CLI，调用可能产生费用。
+如果 Ego 里登录了多个 Google 账号，可参考[配置示例](apps/seo-agent/.env.example)，在 `apps/seo-agent/.env.local` 中用 `PUBLISH_ACCOUNT_EMAIL` 指定账号。部分站点发现与指标功能需另外配置 DataForSEO CLI，调用可能产生费用。[AI 站点分类](CONTRIBUTING.md#optional-site-classification)另有运行要求。
 
 ## 复用公共经验
 
 在 **设置 → 公共外链库** 中切换，作用于本机所有项目。开启后可以下载公共站点、操作笔记和成功回放，同时参与共建。笔记、标签或示例里请勿填写客户资料。关闭后停止后续公共库同步，保留本机已有记录和本地流程，之前的贡献不会自动撤回。本地挖链器还会独立读取 dev.to 和 Show HN 的公开榜单，可在 **外链库管理 → 自动挖链** 中关闭。
 
-![公共外链库开关与共享范围](docs/community-library.png)
+[![公共外链库开关与共享范围](https://cdn.jsdelivr.net/gh/Enivel/LazyDR@2455328776e79d998a004b4c64a1f4479f54304d/docs/community-library.png)](docs/community-library.png)
 
 ## 接入本机 AI 助手
 

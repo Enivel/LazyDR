@@ -6,7 +6,7 @@ Please submit only work you have the right to share under the [PolyForm Noncomme
 
 ## Local checks
 
-Use a clean checkout with Node.js 24 and pnpm 10.20.0. Browser tests require Chrome or Chromium. Set `PUBLISH_CHROME_EXECUTABLE` in your shell when it is outside the default macOS Chrome path. Run the build before the web smoke test.
+Use a clean checkout with Node.js 24 and pnpm 10.20.0. The workbench uses [Ego Lite](https://lite.ego.app/) for publishing. The automated browser tests run local fixtures in Chrome or Chromium. For those tests, set `PUBLISH_CHROME_EXECUTABLE` in your test shell if the executable is outside the default macOS Chrome path. Run the build before the web smoke test.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -25,6 +25,12 @@ For UI development, use `pnpm dev`. For a production-style local session, use `p
 - Keep local and hosted identities separate. Cover both community-enabled and local-only operation when changing sync.
 - Check the staged diff for credentials, project names, contact details, exports, media, recordings, database files, profiles and logs. Only commit sanitized fixtures.
 - When a bug depends on an OS or browser, include the relevant versions. Keep screenshots free of private information.
+
+## Optional site classification
+
+When Gemini site classification is enabled, a separate headless Chromium process reads public pages. It operates independently of the Ego session used for publishing. The classifier requires a Gemini API key and a compatible executable. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` if the classifier cannot locate it. Model calls may incur charges.
+
+发布、登录和回放默认使用 Ego Lite。启用 Gemini 站点分类时，分类器会在后台单独使用无界面的 Chromium 读取公开页面。该功能需要 Gemini API 密钥，模型调用可能产生费用。若分类器找不到浏览器，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定可执行文件路径。日常发布无需配置此项。
 
 ## Optional macOS helper
 
