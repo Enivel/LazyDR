@@ -47,7 +47,7 @@ Use the actual path to your installed browser. Set `PUBLISH_ACCOUNT_EMAIL` to yo
 
 ## Community catalog
 
-Toggle **设置 → 公共外链库** for all projects on this installation. You can reuse public site information, instructions and successful replay steps. While connected, you also contribute filtered updates. Keep identifying details out of free-text notes, labels and examples. Turning sharing off stops future catalog traffic and leaves the local workflow available. It does not recall previous contributions.
+Toggle **设置 → 公共外链库** for all projects on this installation. You can reuse public site information, instructions and successful replay steps. While connected, you also contribute filtered updates. Keep identifying details out of free-text notes, labels and examples. Turning sharing off stops future catalog traffic and leaves the local workflow available. It does not recall previous contributions. The local miner checks public dev.to and Show HN feeds separately. [Manage those requests](PRIVACY.md#other-connections-and-storage).
 
 ![Community library controls and data scope](docs/community-library.png)
 

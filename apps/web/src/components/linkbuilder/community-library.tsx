@@ -131,7 +131,8 @@ export function CommunityLibrary({ ctrl }: { ctrl: RunnerController }) {
         <summary className="w-fit cursor-pointer font-medium text-sky-800">查看完整共享范围</summary>
         <p className="mt-1.5">此设置对本机所有项目生效。回放时填入当前项目的资料。公共库还会同步站点入口、提交条件、表单结构和回放成败。</p>
         <p className="mt-1">{automatic ? "系统用随机设备标识记录贡献，不会创建云端账号。本地管理员只有本机管理权限，接入公共库时是普通贡献者。本机的人工指导和黑名单不会上传。" : "公共库会记录连接身份和设备标识，用于贡献统计和纠错。"}</p>
-        <p className="mt-1">启用协同挖链时还会共享公开同行域名、来源域名和站点评分，项目监控使用匿名编号。关闭总开关后协同挖链也会停止。本设置仅控制公共库，模型、DataForSEO 和实际发布的目标网站仍按各自配置处理任务数据。</p>
+        <p className="mt-1">协同挖链会共享公开同行域名、来源域名和站点评分。项目监控使用代号。关闭公共库后，协同挖链也会停止。</p>
+        <p className="mt-1">本地挖链默认会读取 dev.to 和 Show HN 的公开榜单，可在「外链库管理 → 自动挖链」单独关闭。模型、DataForSEO 和发布目标网站仍按各自配置处理任务数据。</p>
       </details>
       {!edit && <ErrorNotice message={error} />}
       {edit && (

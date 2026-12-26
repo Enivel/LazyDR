@@ -23,6 +23,7 @@ When switched off, the workbench stops future catalog sync and collaborative dis
 
 ## Other connections and storage
 
+- The local site miner independently checks public lists from dev.to and Show HN (via Algolia) by default. These requests ask for public articles and listings. To stop them, open **外链库管理 → 自动挖链**, clear **同时收集公共新品榜单种子（dev.to + Show HN）** and save the rules. Catalog sync can be off while these feeds are on.
 - AI providers receive the task context required for the operations you request. Optional research providers receive queries. Publishing sends information to your chosen destinations. Web fonts may be fetched from Google. The community switch does not control these connections.
 - Treat `apps/seo-agent/data/`, `.env.local`, profiles, backups, evidence, and `logs/` as private. Some credentials are encrypted with `data/publication-auth.key`. The database and media as a whole are not encrypted by this feature.
 - This workbench is designed for a trusted machine and a local administrator. Keep the loopback ports private. Report accidental exposure via [private security reporting](SECURITY.md).
@@ -37,5 +38,6 @@ When switched off, the workbench stops future catalog sync and collaborative dis
 - **协同挖链**启用后还会交换公开同行域名、反链来源和评分。项目监控使用化名标识和公开来源信号，仍可能通过上下文建立关联。
 - **默认贡献范围之外**包括项目档案、落地页字段、联系方式、账号凭据、提交正文、截图、任务日志、本机人工指导与黑名单。提示词要求只写通用步骤，客户端也会过滤已知项目字段和敏感格式。自由文本和特殊路径仍可能暴露信息，请勿把客户资料写进笔记、标签、标题或网址。保密项目建议直接关闭。
 - **关闭后**停止后续公共库同步和协同挖链，保留本地站点、项目和回放。已上传的内容和他人下载的副本不会自动撤回。旧个人令牌及管理员预设连接的权限可能不同。
+- **公开榜单**由本地挖链器独立读取，默认开启。即使关闭公共库，程序仍可能请求 dev.to 文章列表和详情，以及 Show HN（通过 Algolia）的公开列表。可在 **外链库管理 → 自动挖链** 中取消勾选 **同时收集公共新品榜单种子（dev.to + Show HN）** 并保存规则。
 - **其他网络连接**由具体操作决定。模型会接收任务上下文，数据服务接收查询，目标站点接收提交内容，网页可能加载 Google 字体。公共库开关只管理公共库相关请求。
 - **本机安全**请妥善保管 `apps/seo-agent/data/`、环境文件、浏览器目录、证据、备份和日志。部分凭据采用本机密钥加密，项目库和素材并未整体加密。不要把免登录的本机端口暴露给其他人。发现泄漏请使用[私密反馈渠道](SECURITY.md)。
