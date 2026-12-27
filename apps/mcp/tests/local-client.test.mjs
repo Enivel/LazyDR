@@ -93,7 +93,7 @@ test("逐次核实本机管理员、同一启动标识和双端口，任何重�
   assert.equal(opts.hits, 0);
 });
 
-test("本机 stdio 协议下 27 个工具均可调用模拟后端，任务选项与 ID 查询完整透传", async (t) => {
+test("本机 stdio 协议下 28 个工具均可调用模拟后端，任务选项与 ID 查询完整透传", async (t) => {
   const { env, calls, opts, proxy } = await fixture(t);
   const client = new Client({ name: "local-fixture", version: "1" });
   const transport = new StdioClientTransport({
@@ -115,12 +115,13 @@ test("本机 stdio 协议下 27 个工具均可调用模拟后端，任务选项
     list_jobs: { jobIds: ["j", "k"], statuses: ["queued", "running"] }, get_job_detail: { jobId },
     manage_job: { jobId, action: "retry", skipHuman: true }, get_runner_status: {}, control_runner: { enabled: false },
     list_sites: {}, get_site_detail: { host }, add_site: { url: "https://site.example", skipPrescreen: true },
+    import_sites: { urls: ["https://catalog.example.org/submit", "https://second.example.net/"] },
     get_meta_and_tags: {}, get_dashboard_stats: {}, get_daily_stats: {}, get_usage_stats: {},
     list_article_channels: {}, list_articles: {}, create_article: { title: "Fixture", bodyMarkdown: "test" },
     publish_article: { articleId: "a", platforms: [host], publishMode: "draft" },
   };
   const { tools } = await client.listTools();
-  assert.equal(tools.length, 27);
+  assert.equal(tools.length, 28);
   assert.deepEqual(tools.map((tool) => tool.name).sort(), Object.keys(examples).sort());
   for (const [name, args] of Object.entries(examples)) {
     const count = calls.length;
@@ -131,6 +132,16 @@ test("本机 stdio 协议下 27 个工具均可调用模拟后端，任务选项
   assert.ok((await client.callTool({ name: "list_jobs", arguments: { jobIds: [] } })).isError);
   assert.ok(calls.every((call) => call.path.startsWith("/api/publish/")));
   const find = (path) => calls.find((call) => call.path === "/api/publish/" + path);
+  assert.equal(find("sites/import").method, "POST");
+  assert.deepEqual(find("sites/import").body, examples.import_sites);
+  const csv = "url\nhttps://catalog.example.org/submit";
+  assert.ok(!(await client.callTool({ name: "import_sites", arguments: { csv } })).isError);
+  assert.deepEqual(calls.at(-1).body, { csv });
+  const beforeInvalid = calls.length;
+  for (const args of [{}, { urls: [] }, { filePath: "/tmp/input.csv" }, { csv, ...examples.import_sites }]) {
+    assert.ok((await client.callTool({ name: "import_sites", arguments: args })).isError);
+  }
+  assert.equal(calls.length, beforeInvalid);
   assert.deepEqual(find("jobs").query.getAll("jobId"), ["j", "k"]);
   assert.deepEqual(find("jobs").query.getAll("status"), ["queued", "running"]);
   assert.equal(find("batches").body.runWhilePaused, false);

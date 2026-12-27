@@ -80,6 +80,23 @@ export function registerSiteAndStatsTools(server: McpServer) {
   );
 
   server.tool(
+    "import_sites",
+    "批量录入本机外链库并在后台预筛。仅传网址数组或 CSV 文本，不读取文件，不发外链。返回本地入库结果，不代表公共库已接收。",
+    {
+      urls: z.array(z.string()).min(1).max(1000).optional().describe("公开站点入口网址，每批最多 1000 条"),
+      csv: z.string().min(1).max(512_000).optional().describe("CSV 文本，多列时用 url 标出网址列。与 urls 二选一"),
+    },
+    async (input) => {
+      try {
+        if (Boolean(input.urls) === Boolean(input.csv)) throw new Error("请只传 urls 或 csv 其中一项");
+        return okResult(await apiRequest("POST", "/api/publish/sites/import", { body: input }));
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  );
+
+  server.tool(
     "get_meta_and_tags",
     "获取系统字典：所有外链类型、阻塞原因码，以及站点标签维度与标签列表（用于精准构造筛选参数）。",
     {

@@ -793,6 +793,7 @@ export function applyClassificationToSite(
 
   if (cls.language) addTag("language", cls.language, 0.9);
 
+  store.contributions.finish(site.sourceHost);
   return store.getSite(site.sourceHost);
 }
 
@@ -863,6 +864,7 @@ export class SiteIntelligenceQueue {
   }
 
   stop() {
+    for (const host of this.pending) this.store?.contributions.finish(host, "本机已停止识别");
     this.pending.length = 0;
     this.pendingSet.clear();
     this.store?.setMeta(META_RESUME_KEY, "0");
@@ -881,6 +883,8 @@ export class SiteIntelligenceQueue {
     this.store = store;
     if (!isClassifierBudgetExhausted(store)) {
       this.stoppedByBudget = false;
+      const deferred = store.contributions.pending("classify");
+      if (deferred.length) this.enqueue(store, deferred);
       this.lastError = null;
       this.pump();
     }
@@ -934,6 +938,7 @@ export class SiteIntelligenceQueue {
           if (classification.reviewedByHydrogen) this.hydrogenReviewed++;
         })
         .catch((err) => {
+          store.contributions.finish(host, "本地识别失败，等待重新处理");
           this.failed++;
           this.lastError = err instanceof Error ? err.message.split("\n")[0].slice(0, 180) : String(err);
         })

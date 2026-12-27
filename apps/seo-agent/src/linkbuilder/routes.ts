@@ -8,6 +8,7 @@ import { readDiagnosticBundle } from "./failure-bundle.js";
 import { handleArticleRoute } from "./article-routes.js";
 import { browserManager } from "./browser.js";
 import { cloudSync } from "./cloud-sync.js";
+import { importLocalSites, sitePreparation } from "./site-intake.js";
 import { captureProjectMedia, isValidMediaFileName, mediaFilePath, mediaMimeType, readProjectMedia, saveUploadedMedia } from "./media.js";
 import { callJsonModel, modelInfo } from "./model.js";
 import { publicModelConfig, readModelConfig, saveModelConfig } from "../config/model-config.js";
@@ -551,6 +552,9 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
     }
 
     if (resource === "sites") {
+      if (method === "POST" && id === "import" && !action) {
+        return reply(response, 201, importLocalSites(store, await body())), true;
+      }
       if (method === "GET" && !id) {
         const filter = siteFilter(url);
         return reply(response, 200, url.searchParams.get("countOnly") === "1" ? store.countBatchSites(filter) : store.listSites(filter)), true;
@@ -562,7 +566,7 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
           waitPrescreen: z.boolean().optional(),
           skipPrescreen: z.boolean().optional(),
         }).parse(await body());
-        const site = store.addSite(input.url, input.title);
+        const site = store.addSite(input.url, input.title, sitePreparation(input.skipPrescreen));
         // 只要新站点录入进来，优先走「清洗源码 + Decision 1 + Hydrogen 复核」深度识别；预算达到上限时明确提醒，绝不静默跳过
         if (!input.skipPrescreen && site.status === "unexplored") {
           const aiEnabled = Boolean(process.env.GEMINI_API_KEY) && process.env.SITE_CLASSIFIER_DISABLED !== "true";
@@ -591,7 +595,7 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
         return reply(response, 201, site), true;
       }
       if (method === "POST" && id === "sync") {
-        const { added, hosts } = store.syncSitesFromBacklinksWithHosts();
+        const { added, hosts } = store.syncSitesFromBacklinksWithHosts(sitePreparation());
         const aiEnabled = Boolean(process.env.GEMINI_API_KEY) && process.env.SITE_CLASSIFIER_DISABLED !== "true";
         if (aiEnabled && isClassifierBudgetExhausted(store)) {
           const budget = getClassifierBudgetUsd(store);
@@ -808,7 +812,7 @@ export async function handleLinkbuilderRequest(request: IncomingMessage, respons
       if (id && method === "GET" && !action) {
         const site = store.getSite(id);
         if (!site) return reply(response, 404, { error: "站点不存在" }), true;
-        return reply(response, 200, { site, recipe: store.getRecipeAny(id), playbook: store.getPlaybook(id), versions: store.listPlaybookVersions(id), account: (({ passwordCipher, ...rest }) => ({ ...rest, hasPassword: Boolean(passwordCipher) }))(store.getAccount(site.entryUrl) ?? { passwordCipher: null }) }), true;
+        return reply(response, 200, { site, contribution: store.contributions.get(site.sourceHost) ?? null, recipe: store.getRecipeAny(id), playbook: store.getPlaybook(id), versions: store.listPlaybookVersions(id), account: (({ passwordCipher, ...rest }) => ({ ...rest, hasPassword: Boolean(passwordCipher) }))(store.getAccount(site.entryUrl) ?? { passwordCipher: null }) }), true;
       }
       if (id && method === "GET" && action === "account-password") {
         const site = store.getSite(id);

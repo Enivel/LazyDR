@@ -5,6 +5,7 @@ import { EVIDENCE_DIR, drainBoostJudgments, resumePublicPageAudits, runJob, veri
 import { pruneEvidenceDirectory } from "./failure-bundle.js";
 import { browserManager } from "./browser.js";
 import { cloudSync } from "./cloud-sync.js";
+import { resumeSiteIntake } from "./site-intake.js";
 import { contentPrefetcher } from "./content-prefetch.js";
 import { dispatchSessionInput, type IBrowserSession } from "./ego-browser.js";
 import { formatManagedSpaceName, type EgoSpaceInfo } from "./ego-window-registry.mjs";
@@ -81,6 +82,7 @@ export class LinkRunner {
   private lastAutoEnqueue = 0;
   private lastEvidencePrune = 0;
   private lastCloudPull = 0;
+  private lastCloudPush = 0;
   private lastSpaceSweep = 0;
   private spaceSweepRunning = false;
   private lastGoogleCheck = 0;
@@ -223,6 +225,7 @@ export class LinkRunner {
     this.bindReplenishHook(this.store);
     const recovered = this.recoverOnStartup(this.store);
     if (recovered.count) console.log(`[linkbuilder] 恢复 ${recovered.count} 个中断任务`);
+    resumeSiteIntake(this.store);
     // 启动时在后台登记本机并同步公共库，断网也不会延迟本地调度器就绪。
     if (cloudSync.canPull) {
       this.lastCloudPull = Date.now();
@@ -873,6 +876,11 @@ export class LinkRunner {
           console.log(`[linkbuilder] 已自动清理过期临时证据文件 ${pruned.removed} 个`);
         }
       }
+    }
+    // 公共库同步独立于发布队列。未确认的贡献留在数据库，下次调度继续。
+    if (cloudSync.configured && Date.now() - this.lastCloudPush >= 10_000) {
+      this.lastCloudPush = Date.now();
+      void cloudSync.flushSiteQueue(store).catch(() => undefined);
     }
     // 云端共享库每 2 分钟自动增量拉取一次（即使本地发送已暂停也能及时同步他人新增站点与经验）
     if (cloudSync.canPull && Date.now() - this.lastCloudPull > 120_000) {

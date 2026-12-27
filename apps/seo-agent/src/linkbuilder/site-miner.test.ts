@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CloudSyncClient, type CloudEnrichedSitePayload } from "./cloud-sync.js";
+import { cloudSync, CloudSyncClient, type CloudEnrichedSitePayload } from "./cloud-sync.js";
 import { dataForSeo } from "./dataforseo.js";
 import { applyPrescreenToSite, prescreenQueue, type PrescreenResult } from "./prescreen.js";
 import { setup } from "./test-helpers.js";
@@ -557,28 +557,31 @@ test("cloud miner coordination skips already-claimed seeds and applies cross-use
   assert.ok(site.tags.some((t) => t.name === "竞品反链挖掘"));
 });
 
-test("enrichAndPublishMinedSites runs local prescreen + AI batch tagging before publishing enriched sites to LazyDR", async () => {
-  const { store } = setup();
+test("enrichAndPublishMinedSites runs local prescreen + AI batch tagging before scheduled upload to LazyDR", async (t) => {
+  const { store, db } = setup();
+  t.after(() => db.close());
+  store.setMeta("cloud_sync_enabled", "1");
+  cloudSync.bind(store);
   store.applyCloudPromotedSites([
-    { host: "live-ai-dir.example", entryUrl: "https://live-ai-dir.example/", title: null, seedCount: 2, authorityScore: 38, linkRel: "dofollow" },
-    { host: "dead-parked.example", entryUrl: "https://dead-parked.example/", title: null, seedCount: 2, authorityScore: 18, linkRel: "nofollow" },
+    { host: "live-ai-dir.example.org", entryUrl: "https://live-ai-dir.example.org/", title: null, seedCount: 2, authorityScore: 38, linkRel: "dofollow" },
+    { host: "dead-parked.example.org", entryUrl: "https://dead-parked.example.org/", title: null, seedCount: 2, authorityScore: 18, linkRel: "nofollow" },
   ]);
 
   const publishedBatches: CloudEnrichedSitePayload[][] = [];
   let barePushCalls = 0;
-  const fakeCloud = Object.create(CloudSyncClient.prototype) as CloudSyncClient;
-  Object.defineProperty(fakeCloud, "configured", { get: () => true });
-  fakeCloud.pushSite = () => { barePushCalls++; };
-  fakeCloud.pushSiteTag = () => { barePushCalls++; };
-  fakeCloud.publishEnrichedSites = async (sites) => {
+  const fakeCloud = cloudSync;
+  t.mock.getter(fakeCloud, "configured", () => true);
+  t.mock.method(fakeCloud, "pushSite", () => { barePushCalls++; });
+  t.mock.method(fakeCloud, "pushSiteTag", () => { barePushCalls++; });
+  t.mock.method(fakeCloud, "publishEnrichedSites", async (sites: CloudEnrichedSitePayload[]) => {
     publishedBatches.push(sites);
-    return { ok: true, published: sites.length, skipped: 0, hosts: sites.map((s) => s.sourceHost) };
-  };
+    return { ok: true, published: sites.length, skipped: 0, rejected: [], deferred: [], hosts: sites.map((s) => s.sourceHost) };
+  });
 
   const mockPrescreen = async (s: typeof store, host: string, opts?: { syncCloud?: boolean }) => {
     assert.equal(opts?.syncCloud, false, "预筛阶段不得提前零散推送裸站或单条标签");
     const result: PrescreenResult =
-      host === "dead-parked.example"
+      host === "dead-parked.example.org"
         ? { outcome: "dead", blockCode: "site_broken", reason: "域名停放页", topics: [] }
         : {
             outcome: "live",
@@ -588,7 +591,7 @@ test("enrichAndPublishMinedSites runs local prescreen + AI batch tagging before 
             languageTag: "英语",
             entryTag: "有提交入口",
             inferredLinkType: "目录站收录",
-            discoveredSubmitUrl: "https://live-ai-dir.example/submit",
+            discoveredSubmitUrl: "https://live-ai-dir.example.org/submit",
             topics: ["AI"],
             pageSample: "Discover and submit the best AI tools and indie SaaS startups.",
             reason: "预筛通过",
@@ -615,7 +618,7 @@ test("enrichAndPublishMinedSites runs local prescreen + AI batch tagging before 
     };
   };
 
-  const res = await enrichAndPublishMinedSites(store, ["live-ai-dir.example", "dead-parked.example"], {
+  const res = await enrichAndPublishMinedSites(store, ["live-ai-dir.example.org", "dead-parked.example.org"], {
     cloud: fakeCloud,
     publishToCloud: true,
     prescreenFn: mockPrescreen as any,
@@ -625,15 +628,21 @@ test("enrichAndPublishMinedSites runs local prescreen + AI batch tagging before 
   assert.equal(res.live, 1);
   assert.equal(res.dead, 1);
   assert.equal(res.aiTagged, 1);
-  assert.equal(res.published, 2);
+  assert.equal(res.published, 0);
+  assert.equal(res.pendingSync, 2);
+  assert.equal(publishedBatches.length, 0);
+  await fakeCloud.flushSiteQueue(store);
   assert.equal(barePushCalls, 0, "加工过程中禁止中途推送裸站");
   // 死站不进入 AI 打标，省去无效 Token
-  assert.deepEqual(aiRequestedHosts, ["live-ai-dir.example"]);
+  assert.deepEqual(aiRequestedHosts, ["live-ai-dir.example.org"]);
 
   assert.equal(publishedBatches.length, 1);
-  const livePayload = publishedBatches[0].find((p) => p.sourceHost === "live-ai-dir.example")!;
-  const deadPayload = publishedBatches[0].find((p) => p.sourceHost === "dead-parked.example")!;
-  assert.equal(livePayload.entryUrl, "https://live-ai-dir.example/submit");
+  const livePayload = publishedBatches[0].find((p) => p.sourceHost === "live-ai-dir.example.org")!;
+  assert.equal(publishedBatches[0].length, 1);
+  const deadPayload = store.getSite("dead-parked.example.org")!;
+  assert.equal(store.contributions.get(deadPayload.sourceHost)?.phase, "incomplete");
+  assert.equal(store.contributions.get("live-ai-dir.example.org"), undefined);
+  assert.equal(livePayload.entryUrl, "https://live-ai-dir.example.org/submit");
   assert.equal(livePayload.linkType, "目录站收录");
   assert.equal(livePayload.attributes?.authorityScore, 38);
   assert.ok(livePayload.tags.some((t) => t.name === "竞品反链挖掘"));

@@ -38,6 +38,28 @@ test("本地 HTTP 任务契约、FIFO 与 Google 恢复保护在同一隔离库�
     assert.equal(res.status, expected, path + " " + (data.error ?? ""));
     return data;
   };
+  // Skill 只录入来源网址，不要求已有项目，不能让导入触发外链发布或远端请求。
+  const screenDisabled = process.env.PUBLISH_PRESCREEN_DISABLED;
+  process.env.PUBLISH_PRESCREEN_DISABLED = "true";
+  try {
+    const csv = "url,extra\nhttps://intake.example.net/submit,private\nintake.example.net,other\n127.0.0.1,skip";
+    const imported = await request("sites/import", { csv }, 201);
+    assert.deepEqual([imported.added, imported.duplicates, imported.invalid, imported.queued], [1, 1, 1, 0]);
+    assert.equal(imported.sharing, false);
+    assert.equal(imported.processingDisabled, true);
+    assert.doesNotMatch(JSON.stringify(imported), /private/);
+    const info = await request("sites/intake.example.net");
+    assert.equal(info.site.entryUrl, "https://intake.example.net/submit");
+    assert.equal(info.contribution.phase, "prescreen");
+    assert.equal((await request("cloud/status")).siteQueue.processing, 1);
+    await request("sites/import", { urls: ["extra.example.org"], csv }, 400);
+    await request("sites/import", { urls: Array(1001).fill("extra.example.org") }, 400);
+    assert.equal(store.getSite("extra.example.org"), null);
+    assert.equal((await request("jobs")).total, 0);
+  } finally {
+    if (screenDisabled == null) delete process.env.PUBLISH_PRESCREEN_DISABLED;
+    else process.env.PUBLISH_PRESCREEN_DISABLED = screenDisabled;
+  }
   const landingPageUrl = "https://project.example/";
   const project = await request("projects", { name: "Fixture", landingPageUrl }, 201);
   assert.ok(project.id);

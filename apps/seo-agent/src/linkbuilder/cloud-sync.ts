@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import type { PendingSite } from "./site-contributions.js";
 import type { LinkStore } from "./store.js";
 import type { Playbook, Site } from "./types.js";
 import type { RecipeStep } from "./replay.js";
@@ -165,6 +166,10 @@ const TOKEN_KEY = "cloud_sync_token";
 const INSTALLATION_KEY = "cloud_installation_token";
 const INSTALLATION_STATUS = "cloud_installation_status";
 
+class HubRequestError extends Error {
+  constructor(readonly status: number) { super(`公共库请求失败 (HTTP ${status})`); }
+}
+
 export class CloudSyncClient {
   private store: LinkStore | null = null;
   private enabled = true;
@@ -175,6 +180,8 @@ export class CloudSyncClient {
   private role: CloudPullDelta["role"];
   private session = new AbortController();
   private pulling = false;
+  private flushing = false;
+  private singleSiteUploads = false;
   private merging = false;
   private lastPullAt: string | null = null;
   private lastPushAt: string | null = null;
@@ -215,6 +222,18 @@ export class CloudSyncClient {
       } catch { this.installationState = "unreadable"; }
     }
     this.bindDevice(store);
+    this.bindContributionScope(store);
+  }
+
+  /** 环境预设也可能在重启后切换。待发记录不得跟随凭据迁移到另一公共库。 */
+  private bindContributionScope(store: LinkStore) {
+    if (!this.canPull) return store.contributions.stopSharing();
+    const scope = createHash("sha256").update(JSON.stringify([
+      this.deviceId, this.baseUrl, this.automatic ? "automatic" : this.token,
+    ])).digest("hex");
+    const previous = store.getMeta("cloud_site_contribution_scope");
+    if (previous && previous !== scope) store.contributions.stopSharing();
+    if (previous !== scope) store.setMeta("cloud_site_contribution_scope", scope, true);
   }
 
   private bindDevice(store: LinkStore) {
@@ -265,6 +284,8 @@ export class CloudSyncClient {
 
   private resetConnection() {
     this.session.abort();
+    this.flushing = false;
+    this.singleSiteUploads = false;
     this.session = new AbortController();
     this.pulling = false;
     this.role = undefined;
@@ -278,9 +299,11 @@ export class CloudSyncClient {
   setEnabled(store: LinkStore, enabled: boolean) {
     if (store !== this.store) throw new Error("外链库尚未初始化");
     if (enabled !== this.enabled) {
+      if (!enabled) store.contributions.stopSharing();
       store.setMeta(ENABLED_KEY, enabled ? "1" : "0", true);
       this.enabled = enabled;
       this.resetConnection();
+      if (enabled) this.bindContributionScope(store);
       if (this.canPull) void this.pull(store).catch(() => undefined);
     }
     return this.status();
@@ -306,10 +329,12 @@ export class CloudSyncClient {
       if (res?.status === 401 || access?.role === "ro") throw new Error("需要有效的读写协作令牌，请在云端设置中领取");
       if (!res?.ok || access?.role !== "contributor") throw new Error("暂时无法验证社区令牌，本地外链库仍可使用");
     }
+    if (this.savedToken !== (token ?? "")) store.contributions.stopSharing();
     store.setMeta(TOKEN_KEY, token ? this.vault.encrypt(token) : "", true);
     this.savedToken = token ?? "";
     this.unreadableToken = false;
     this.resetConnection();
+    this.bindContributionScope(store);
     if (this.canPull) void this.pull(store).catch(() => undefined);
     return this.status();
   }
@@ -394,6 +419,7 @@ export class CloudSyncClient {
       lastPullAt: this.lastPullAt,
       lastPushAt: this.lastPushAt,
       pushCount: this.pushCount,
+      siteQueue: this.store?.contributions.summary(),
       lastPullSummary: this.lastPullSummary,
       lastError: this.bindingError ?? this.lastError,
     };
@@ -401,6 +427,7 @@ export class CloudSyncClient {
 
   private setInstallationState(store: LinkStore, state: "active" | "new" | "revoked") {
     this.installationState = state;
+    if (state === "revoked") store.contributions.stopSharing();
     store.setMeta(INSTALLATION_STATUS, state, true);
   }
 
@@ -452,7 +479,7 @@ export class CloudSyncClient {
           if (code === "installation_revoked") this.setInstallationState(this.store, "revoked");
         }
       }
-      throw new Error(`公共库请求失败 (HTTP ${response.status})`);
+      throw new HubRequestError(response.status);
     }
     try { return (text ? JSON.parse(text) : {}) as T; }
     catch { throw new Error("公共库返回的数据格式无效"); }
@@ -487,7 +514,120 @@ export class CloudSyncClient {
     })();
   }
 
+  /** 登记暂时离线时仍可在本地排队。主动关闭、只读或撤销时禁止排入新的贡献。 */
+  get canContribute(): boolean {
+    return this.canPull && !this.merging && this.role !== "ro";
+  }
+
+  /** 本地队列每次只读有限数量的新站和已有站点变更，不读远端站点逐个比对。 */
+  async flushSiteQueue(store: LinkStore) {
+    if (this.flushing || this.pulling || store !== this.store || !this.canContribute || !this.configured) return;
+    this.flushing = true;
+    const session = this.session.signal;
+    const queue = store.contributions;
+    try {
+      const batch: Array<{ item: PendingSite; payload: CloudEnrichedSitePayload }> = [];
+      const ready = queue.due("ready", this.singleSiteUploads ? 1 : 50);
+      // 连续失败时分小批重试，避免一条异常数据一直拖住同批其他站点。
+      const limit = Math.max(1, Math.floor(50 / 2 ** Math.min(ready[0]?.attempts ?? 0, 6)));
+      for (const item of ready.slice(0, limit)) {
+        const site = store.getSite(item.host);
+        if (!site || store.isBlacklisted(item.host)) { queue.confirm(item); continue; }
+        const data = this.publicData(item.host);
+        const clean = data.site(site);
+        const tags = site.tags.filter(t => data.tag(t.dimension, t.name));
+        const issue = clean && data.contributionIssue(item.host, site.entryUrl, { ...clean, tags });
+        if (!clean || issue) {
+          queue.retry(item, "incomplete", issue || "不符合公共库共享范围");
+          continue;
+        }
+        const template = store.getHttpTemplate(item.host, true);
+        batch.push({ item, payload: {
+          ...clean, tags, httpTemplate: template && { ...template, fieldMap: template.fieldMap as Record<string, unknown> },
+        } });
+      }
+      if (batch.length) {
+        const result = await this.publishEnrichedSites(batch.map(row => row.payload));
+        if (session.aborted) return;
+        const confirmed = new Set(result?.hosts);
+        for (const { item } of batch) {
+          if (confirmed.has(item.host)) queue.accepted(item);
+          else if (result?.rejected?.includes(item.host)) queue.retry(item, "incomplete", "公共库未采纳，请核对入口、类型和标签");
+          else if (!result?.deferred?.includes(item.host)) queue.retry(item, "retry", "未收到公共库确认，将自动重试");
+        }
+        if (!result) return;
+      }
+      // 已有站点仍通过 PATCH 报告状态，保留云端的多人复核及人工保护。
+      for (const item of queue.due("patch", 3)) {
+        if (session.aborted || !this.configured) return;
+        const site = store.getSite(item.host);
+        const clean = site && this.publicData(item.host).site(site);
+        if (!clean || store.isBlacklisted(item.host)) { queue.confirm(item); continue; }
+        try {
+          await this.request("PATCH", `/v1/sites/${encodeURIComponent(item.host)}`, clean);
+          if (session.aborted) return;
+          queue.accepted(item);
+          this.lastPushAt = new Date().toISOString();
+          this.pushCount++;
+          this.lastError = null;
+        } catch (error) {
+          if (session.aborted) return;
+          if (error instanceof HubRequestError && error.status === 404) {
+            queue.retry(item, "ready", "公共库暂无此站点，按新增资料复核");
+            continue;
+          }
+          this.lastError = "站点更新暂未确认，将自动重试";
+          queue.retry(item, "retry", this.lastError);
+          break;
+        }
+      }
+      // 一次最多处理两站的附属资料。每项单独确认，限流或断网后保留尚未送达的项。
+      for (const item of queue.due("details", 2)) {
+        if (session.aborted || !this.configured) return;
+        try {
+          await this.flushSiteDetails(store, item, session);
+        } catch {
+          if (session.aborted) return;
+          this.lastError = "站点笔记或回放暂未确认，将自动重试";
+          queue.retry(item, "retry", this.lastError);
+          break;
+        }
+      }
+    } catch {
+      if (!session.aborted) this.lastError = "本机站点队列处理未完成，将自动重试";
+    } finally {
+      if (this.session.signal === session) this.flushing = false;
+    }
+  }
+
+  private async flushSiteDetails(store: LinkStore, item: PendingSite, session: AbortSignal) {
+    const queue = store.contributions;
+    const data = this.publicData(item.host);
+    if (!data.publicHost(item.host) || store.isBlacklisted(item.host)) return queue.confirm(item);
+    for (const field of ["notes", "recipe"] as const) {
+      if (!item[field]) continue;
+      session.throwIfAborted();
+      const book = field === "notes" ? store.getPlaybook(item.host) : null;
+      const recipe = field === "recipe" ? store.getRecipe(item.host) : null;
+      const request = book ? this.sendPlaybook(book, data) : recipe
+        ? this.sendRecipe(item.host, recipe.startUrl, recipe.steps, data) : null;
+      if (request) {
+        await request;
+        session.throwIfAborted();
+        this.lastPushAt = new Date().toISOString();
+        this.pushCount++;
+      }
+      if (!queue.sent(item, field)) return;
+    }
+    queue.confirm(item);
+  }
+
   pushSite(site: Site) {
+    if (!this.store || this.merging || this.store.contributions.changed(site.sourceHost)) return;
+    if (this.restricted) {
+      if (this.canContribute) this.store.contributions.patch(site.sourceHost);
+      return;
+    }
     this.fire("站点", site.sourceHost, (data) => {
       const clean = data.site(site);
       if (!clean) return null;
@@ -501,22 +641,28 @@ export class CloudSyncClient {
   }
 
   pushPlaybook(playbook: Playbook) {
-    this.fire("站点笔记", playbook.sourceHost, ({ notes }) => {
-      const aiNotes = notes.playbook(playbook.aiNotes);
-      const humanGuidance = this.restricted ? "" : notes.playbook(playbook.humanGuidance);
-      if (!aiNotes && !humanGuidance) return null;
-      return this.request("PUT", `/v1/sites/${encodeURIComponent(playbook.sourceHost)}/playbook`, {
-        aiNotes: aiNotes || undefined, humanGuidance: humanGuidance || undefined, author: playbook.author,
-        changeNote: "更新站点操作经验",
-      });
+    if (this.store?.contributions.changed(playbook.sourceHost, "notes")) return;
+    this.fire("站点笔记", playbook.sourceHost, (data) => this.sendPlaybook(playbook, data));
+  }
+
+  private sendPlaybook(playbook: Playbook, { notes }: CommunityData) {
+    const aiNotes = notes.playbook(playbook.aiNotes);
+    const humanGuidance = this.restricted ? "" : notes.playbook(playbook.humanGuidance);
+    if (!aiNotes && !humanGuidance) return null;
+    return this.request("PUT", `/v1/sites/${encodeURIComponent(playbook.sourceHost)}/playbook`, {
+      aiNotes: aiNotes || undefined, humanGuidance: humanGuidance || undefined, author: playbook.author,
+      changeNote: "更新站点操作经验",
     });
   }
 
   pushRecipeSave(host: string, startUrl: string, steps: RecipeStep[]) {
-    this.fire("回放流程", host, (data) => {
-      const recipe = data.recipe(host, startUrl, steps);
-      return recipe && this.request("POST", `/v1/sites/${encodeURIComponent(host)}/recipe`, recipe);
-    });
+    if (this.store?.contributions.changed(host, "recipe")) return;
+    this.fire("回放流程", host, (data) => this.sendRecipe(host, startUrl, steps, data));
+  }
+
+  private sendRecipe(host: string, startUrl: string, steps: RecipeStep[], data: CommunityData) {
+    const recipe = data.recipe(host, startUrl, steps);
+    return recipe && this.request("POST", `/v1/sites/${encodeURIComponent(host)}/recipe`, recipe);
   }
 
   pushRecipeOutcome(host: string, success: boolean) {
@@ -533,12 +679,14 @@ export class CloudSyncClient {
   }
 
   pushSiteTag(host: string, dimension: string, name: string, source: "ai" | "manual" = "manual", confidence: number | null = null) {
+    if (this.store?.contributions.changed(host)) return;
     this.fire("站点标签", host, (data) => data.tag(dimension, name)
       ? this.request("POST", `/v1/sites/${encodeURIComponent(host)}/tags`, { dimension, name, source, confidence })
       : null);
   }
 
   deleteSiteTag(host: string, dimension: string, name: string) {
+    if (this.store?.contributions.changed(host)) return;
     if (this.restricted) return;
     this.fire("移除标签", host, (data) => {
       if (!data.tag(dimension, name)) return null;
@@ -583,6 +731,7 @@ export class CloudSyncClient {
         const delta = await this.request<CloudPullDelta>("GET", `/v1/sync/pull?${qs.toString()}`, undefined, 30_000);
         session.throwIfAborted();
         this.role = delta.role;
+        if (this.role === "ro") store.contributions.stopSharing();
         if (!serverTime) serverTime = delta.serverTime;
 
         this.merging = true;
@@ -896,37 +1045,74 @@ export class CloudSyncClient {
     }
   }
 
-  /** 将挖掘方本地已完成预筛 + AI 打标签的成品站点（含属性、全套标签与 L1 HTTP 模板）一次性原子上传至 LazyDR 共享库。 */
-  async publishEnrichedSites(
-    sites: CloudEnrichedSitePayload[],
-  ): Promise<{ ok: boolean; published: number; skipped: number; hosts: string[] } | null> {
-    if (!this.configured || !sites.length) return null;
-    const session = this.session.signal;
-    let published = 0;
-    let skipped = 0;
-    const hosts: string[] = [];
-    try {
-      const safeSites = this.publicData().enriched(sites);
-      skipped += sites.length - safeSites.length;
-      for (let i = 0; i < safeSites.length; i += 50) {
-        const res = await this.request<{ ok: boolean; published: number; skipped: number; hosts: string[] }>(
-          "POST",
-          "/v1/sites/publish-enriched",
-          { sites: safeSites.slice(i, i + 50) },
-          30_000,
+  /** 仅在旧公共库明确不支持批量接口时回退。补全校验、隐私过滤和逐条确认仍然生效。 */
+  private async uploadPreparedBatch(sites: CloudEnrichedSitePayload[], session: AbortSignal) {
+    if (!this.singleSiteUploads) {
+      try {
+        return await this.request<{ ok: boolean; hosts: string[]; rejected?: Array<{ host: string }> }>(
+          "POST", "/v1/sites/publish-enriched", { sites }, 30_000,
         );
-        published += Number(res.published ?? 0);
-        skipped += Number(res.skipped ?? 0);
-        if (Array.isArray(res.hosts)) hosts.push(...res.hosts);
+      } catch (error) {
+        session.throwIfAborted();
+        if (!(error instanceof HubRequestError) || ![404, 405, 501].includes(error.status)) throw error;
+        this.singleSiteUploads = true;
       }
-      this.pushCount += published;
-      this.lastPushAt = new Date().toISOString();
+    }
+    // 一个调度周期只回退一站，不能把一次批量请求变成几十站的写入风暴。
+    const { sourceHost, entryUrl, tags, ...fields } = sites[0];
+    session.throwIfAborted();
+    const path = `/v1/sites/${encodeURIComponent(sourceHost)}`;
+    await this.request("POST", "/v1/sites", { url: entryUrl, tags, ...fields });
+    session.throwIfAborted();
+    await this.request("PATCH", path, { entryUrl, ...fields });
+    for (const tag of tags) {
+      session.throwIfAborted();
+      await this.request("POST", path + "/tags", tag);
+    }
+    return { ok: true, hosts: [sourceHost], rejected: [] };
+  }
+
+  /** 仅确认公共库明确接收的域名。过滤或部分失败都不能按输入条数计成功。 */
+  async publishEnrichedSites(sites: CloudEnrichedSitePayload[]) {
+    if (!this.configured || !this.canContribute || !sites.length) return null;
+    const session = this.session.signal;
+    const hosts = new Set<string>();
+    const rejected = new Set<string>();
+    const deferred: string[] = [];
+    try {
+      const safeSites = sites.flatMap((raw) => {
+        const data = this.publicData(raw.sourceHost);
+        const [clean] = data.enriched([raw]);
+        if (!clean || data.contributionIssue(raw.sourceHost, raw.entryUrl, clean)) {
+          rejected.add(raw.sourceHost);
+          return [];
+        }
+        return [clean];
+      });
+      for (let i = 0; i < safeSites.length; i += 50) {
+        session.throwIfAborted();
+        const batch = safeSites.slice(i, i + 50);
+        const expected = new Set(batch.map(site => site.sourceHost));
+        const res = await this.uploadPreparedBatch(batch, session);
+        session.throwIfAborted();
+        if (!res.ok || !Array.isArray(res.hosts)) throw new Error("公共库未返回站点确认清单");
+        for (const host of res.hosts) if (expected.has(host)) hosts.add(host);
+        for (const item of res.rejected ?? []) if (expected.has(item.host)) rejected.add(item.host);
+        if (this.singleSiteUploads) {
+          deferred.push(...safeSites.slice(i + 1).map(s => s.sourceHost));
+          break;
+        }
+      }
+      if (hosts.size) {
+        this.pushCount += hosts.size;
+        this.lastPushAt = new Date().toISOString();
+        this.cachedMinerStats = null;
+      }
       this.lastError = null;
-      this.cachedMinerStats = null;
-      return { ok: true, published, skipped, hosts };
+      return { ok: true, published: hosts.size, skipped: sites.length - hosts.size, hosts: [...hosts], rejected: [...rejected], deferred };
     } catch (error) {
       if (session.aborted) return null;
-      this.lastError = `publishEnrichedSites: ${error instanceof Error ? error.message : String(error)}`;
+      this.lastError = error instanceof HubRequestError ? error.message : "未收到公共库站点确认，将自动重试";
       return null;
     }
   }

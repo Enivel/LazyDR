@@ -17,6 +17,8 @@ To avoid contacting the community catalog on first start, set `SEO_CLOUD_ENABLED
 | Optional collaborative discovery | Exchanges public peer domains, referring domains and scores. Monitoring uses a pseudonymous project identifier and public referral signals. Treat these as potentially linkable. |
 | Local records | Project records, landing-page fields, contact data, account secrets, submission text, screenshots, job logs, local human guidance and local blacklist entries are excluded from the default contribution payload. |
 
+Bulk import reads only the URL column. Screening can contact the source sites and, if configured, your classification provider. The community catalog does not receive the CSV. New sites need a public entry URL, status, link type and a useful tag. Blocked and unsupported sites also need a reason code and explanation. Turning sharing off cancels pending contributions without stopping local processing. Turning it back on does not automatically publish the local backlog.
+
 Do not write private information into notes, labels, page titles or public paths. The assistant is instructed to record only generic actions. The sync client filters known project fields and sensitive patterns, but free text and unusual identifiers can still reveal context. Use the local-only setting for confidential work.
 
 When switched off, the workbench stops future catalog sync and collaborative discovery. Local projects, locally stored sites and replay remain available. Turning off the switch does not retract data already sent or remove copies downloaded by others. Previously configured personal or administrator connections can have different permissions.
@@ -43,7 +45,8 @@ On first upgrade of an unbound database, or when its marker changes, LazyDR repl
 - **参与共建**时会交换公开来源域名、入口路径、标签、指标、提交要求、站点状态、过滤后的操作说明和成功回放。回放保留字段、操作顺序、格式、表单映射和成败统计。样例使用占位符，执行时才填入当前项目资料。
 - **协同挖链**启用后还会交换公开同行域名、反链来源和评分。项目监控使用化名标识和公开来源信号，仍可能通过上下文建立关联。
 - **默认贡献范围之外**包括项目档案、落地页字段、联系方式、账号凭据、提交正文、截图、任务日志、本机人工指导与黑名单。提示词要求只写通用步骤，客户端也会过滤已知项目字段和敏感格式。自由文本和特殊路径仍可能暴露信息，请勿把客户资料写进笔记、标签、标题或网址。保密项目建议直接关闭。
-- **关闭后**停止后续公共库同步和协同挖链，保留本地站点、项目和回放。已上传的内容和他人下载的副本不会自动撤回。旧个人令牌及管理员预设连接的权限可能不同。
+- **批量导入**只读取网址列。预筛会访问来源站点，智能识别按已有配置调用模型。公共库不接收 CSV 文件。新站须有公开入口、状态、外链类型和有效标签。无法发送或不支持的站点还须提供原因码和说明。
+- **关闭后**停止后续公共库同步和协同挖链，取消待上传的站点贡献，保留本地站点、项目、回放和本机处理。重新开启不会自动补传全部历史记录。已上传的内容和他人下载的副本不会自动撤回。旧个人令牌及管理员预设连接的权限可能不同。
 - **公开榜单**由本地挖链器独立读取，默认开启。即使关闭公共库，程序仍可能请求 dev.to 文章列表和详情，以及 Show HN（通过 Algolia）的公开列表。可在 **外链库管理 → 自动挖链** 中取消勾选 **同时收集公共新品榜单种子（dev.to + Show HN）** 并保存规则。
 - **其他网络连接**由具体操作决定。模型会接收任务上下文，数据服务接收查询，目标站点接收提交内容，网页可能加载 Google 字体。公共库开关只管理公共库相关请求。
 - **本机安全**请妥善保管 `apps/seo-agent/data/`、环境文件、浏览器目录、证据、备份和日志。部分凭据采用本机密钥加密，项目库和素材并未整体加密。不要把免登录的本机端口暴露给其他人。发现泄漏请使用[私密反馈渠道](SECURITY.md)。

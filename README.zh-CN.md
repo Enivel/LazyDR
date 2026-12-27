@@ -52,6 +52,16 @@ pnpm services
 
 如果 Ego 里登录了多个 Google 账号，可参考[配置示例](apps/seo-agent/.env.example)，在 `apps/seo-agent/.env.local` 中用 `PUBLISH_ACCOUNT_EMAIL` 指定账号。部分站点发现与指标功能需另外配置 DataForSEO CLI，调用可能产生费用。[AI 站点分类](CONTRIBUTING.md#optional-site-classification)另有运行要求。
 
+## 批量导入外链站点
+
+连接本机助手后，可以直接说
+
+> 用 LazyDR 把这份 CSV 的 url 列导入本地外链库，告诉我新增和跳过的数量。不要发外链。
+
+[Skill](skills/lazydr/SKILL.md) 和本地 MCP 工具 `import_sites` 都支持网址清单和 CSV。每批最多 1,000 条，大文件可分批导入。同一域名只保留一条，已有入口和人工笔记不变。
+
+LazyDR 先在本地保存并预筛站点。如果已配置智能识别，会沿用本机预算。开启公共库后，后台定时推送资料齐全的站点，约每两分钟拉取更新。站点贡献没有每日条数上限。资料不全的留在本机，断网后自动重试。导入不会创建发布任务。
+
 ## 复用公共经验
 
 在 **设置 → 公共外链库** 中切换，作用于本机所有项目。开启后可以下载公共站点、操作笔记和成功回放，同时参与共建。笔记、标签或示例里请勿填写客户资料。关闭后停止后续公共库同步，保留本机已有记录和本地流程，之前的贡献不会自动撤回。本地挖链器还会独立读取 dev.to 和 Show HN 的公开榜单，可在 **外链库管理 → 自动挖链** 中关闭。
@@ -83,7 +93,7 @@ pnpm services
 | --- | --- |
 | [apps/web](apps/web) | Next.js 工作台与本机启动入口 |
 | [apps/seo-agent](apps/seo-agent) | 本地 API、SQLite、浏览器执行、核验、回放和公共库客户端 |
-| [apps/mcp](apps/mcp) | 27 个本地 MCP 工具，可管理项目、站点、发布任务与核验结果 |
+| [apps/mcp](apps/mcp) | 28 个本地 MCP 工具，可管理项目、站点、发布任务与核验结果 |
 | [services/ui-pointer](services/ui-pointer) | Ego 按坐标移动指针和点击 |
 
 这个仓库提供可独立运行的自部署工作台。LazyDR 托管服务、生产基础设施和公共库数据库单独运营。关闭公共库后仍可使用本地工作台。

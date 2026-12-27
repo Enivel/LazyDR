@@ -51,6 +51,16 @@ LazyDR checks visible signals on the Google account page without reading cookies
 
 If you use multiple Google accounts in Ego, you can set `PUBLISH_ACCOUNT_EMAIL` in `apps/seo-agent/.env.local` to select one. See the [configuration example](apps/seo-agent/.env.example). Some discovery and metrics features require a separately configured DataForSEO CLI and may incur charges. [AI site classification](CONTRIBUTING.md#optional-site-classification) has its own requirements.
 
+## Import backlink opportunities
+
+Try this request in your local assistant.
+
+> Use LazyDR to import the url column from this CSV into my local site catalog. Tell me how many sites were added and skipped. Do not publish anything.
+
+The [Skill](skills/lazydr/SKILL.md) and the local `import_sites` MCP tool accept a list of URLs or CSV text in batches of up to 1,000. Existing entries and manual notes are preserved. Importing does not create publishing tasks.
+
+LazyDR saves sites locally and screens them using your current settings and classification budget. With sharing enabled, it periodically sends eligible sites and pulls updates about every two minutes. There is no daily site contribution cap. Incomplete records stay local. Interrupted uploads retry automatically.
+
 ## Community catalog
 
 Toggle **设置 → 公共外链库** for all projects on this installation. You can reuse public site information, instructions and successful replay steps. While connected, you also contribute filtered updates. Keep identifying details out of free-text notes, labels and examples. Turning sharing off stops future catalog traffic and leaves the local workflow available. It does not recall previous contributions. The local miner checks public dev.to and Show HN feeds separately. [Manage those requests](PRIVACY.md#other-connections-and-storage).
@@ -82,7 +92,7 @@ If you used a model plugin in an earlier release, enter an OpenAI-compatible end
 | --- | --- |
 | [apps/web](apps/web) | Next.js workbench and loopback-only launcher |
 | [apps/seo-agent](apps/seo-agent) | Local API, SQLite, browser agent, verification, replay and catalog client |
-| [apps/mcp](apps/mcp) | 27 local MCP tools for projects, sites, publishing and verification |
+| [apps/mcp](apps/mcp) | 28 local MCP tools for projects, sites, publishing and verification |
 | [services/ui-pointer](services/ui-pointer) | Pointer movement and coordinate clicks in Ego |
 
 This repository contains the self-hosted workbench. The hosted LazyDR service, production infrastructure and shared catalog database are operated separately. You can run the workbench with community sync off.

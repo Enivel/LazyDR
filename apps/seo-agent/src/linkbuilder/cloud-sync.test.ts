@@ -177,8 +177,9 @@ test("挖链、监控、站点模板按字段导出，剔除项目域、查询�
   await cloudSync.reportMonitorFeedback(store, { targetHost: "zeta.example", referrers: refs });
   await cloudSync.reportMineResult(store, { seedDomain: host, status: "mined", minSeedCount: 2, minAuthorityScore: 10,
     referrers: [{ referrerHost: me, sourceUrl: "https://" + me }, { referrerHost: host, sourceUrl: siteUrl + "?token=private" }] });
-  await cloudSync.publishEnrichedSites([{ sourceHost: host, entryUrl: siteUrl, status: "workable",
-    tags: [{ name: "Zeta", dimension: "topic", source: "manual", confidence: null }],
+  await cloudSync.publishEnrichedSites([{ sourceHost: host, entryUrl: siteUrl, status: "workable", linkType: "目录站收录",
+    tags: [{ name: "Zeta", dimension: "topic", source: "manual", confidence: null },
+      { name: "有提交入口", dimension: "site_type", source: "manual", confidence: null }],
     httpTemplate: { kind: "wp_comment", status: "active", method: "POST", pageUrl: siteUrl, endpointUrl: "https://" + host + "/wp-comments-post.php?token=private", payloadFormat: "form",
       fieldMap: { comment: "content" }, staticFields: { owner: "Zeta" }, hiddenFieldNames: ["post_id"], successHints: ["private"], contentFormat: "html" },
   }]);

@@ -88,6 +88,8 @@ const templateShape = z.object({
 type SiteInput = Omit<CloudEnrichedSitePayload, "tags" | "httpTemplate">;
 const domain = (host: string) => parse(host, { allowPrivateDomains: true });
 const dimensions = new Set(["site_type", "topic", "language", "region", "audience"]);
+const meaningful = (v: unknown): v is string => typeof v === "string" && /[\p{L}\p{N}]/u.test(v)
+  && !/^(?:未知|待定|未分类|unknown|n\/?a|null|undefined)$/i.test(v.trim());
 const safeLabel = /^[\p{L}\p{N}_ /+&(),.\[\]:-]{1,80}$/u;
 
 /** 复用回放原来的 example 接口。只用统计值和固定槽位重建样例，绝不拼接原文。 */
@@ -152,6 +154,24 @@ export class CommunityData {
           !this.notes.isPublicPath(pathText)) return null;
       return url.origin + url.pathname;
     } catch { return null; }
+  }
+
+  contributionTag(tag: { dimension?: unknown; name?: unknown } | null) {
+    return typeof tag?.dimension === "string" && typeof tag.name === "string" && this.tag(tag.dimension, tag.name)
+      && meaningful(tag.name) && !/^(?:待探查入口|竞品反链挖掘)$/.test(tag.name.trim());
+  }
+
+  /** 对脱敏后的新站再检查一次。客户端和公共库沿用同一套准入条件。 */
+  contributionIssue(host: string, entry: unknown, site: Record<string, unknown>): string | null {
+    if (!this.url(entry, host)) return "缺少公开入口";
+    if (!SITE_STATUSES.some((s) => s === site.status)) return "缺少站点状态";
+    if (!this.label(site.linkType) || !meaningful(site.linkType)) return "缺少外链类型";
+    if (!Array.isArray(site.tags) || !site.tags.slice(0, 30).some((tag) => this.contributionTag(tag))) return "缺少有效标签";
+    if (site.status === "blocked" || site.status === "unsupported") {
+      if (typeof site.blockCode !== "string" || !Object.hasOwn(BLOCK_CODES, site.blockCode) ||
+          typeof site.blockReason !== "string" || !meaningful(this.notes.playbook(site.blockReason))) return "缺少无法发送的原因";
+    }
+    return null;
   }
 
   site(site: SiteInput) {

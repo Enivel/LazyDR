@@ -446,9 +446,13 @@ export async function prescreenSite(
   options: { timeoutMs?: number; fetchImpl?: typeof fetch; probeSubmit?: boolean; syncCloud?: boolean } = {},
 ): Promise<{ site: Site | null; result: PrescreenResult | null }> {
   const site = store.getSite(host);
-  if (!site || site.status !== "unexplored") return { site, result: null };
+  if (!site || site.status !== "unexplored") {
+    if (site && options.syncCloud !== false) store.contributions.finish(site.sourceHost);
+    return { site, result: null };
+  }
   const result = await probeSite(site.entryUrl, { ...options, existingLinkType: site.linkType });
   const updated = applyPrescreenToSite(store, site.sourceHost, result, { syncCloud: options.syncCloud });
+  if (options.syncCloud !== false) store.contributions.finish(site.sourceHost);
   return { site: updated, result };
 }
 
@@ -544,7 +548,7 @@ export class PrescreenQueue {
             if (result.directHttpTemplate) this.httpTemplatesFound++;
           }
         })
-        .catch(() => { /* 单站网络异常不影响队列持续推进 */ })
+        .catch(() => store.contributions.finish(host, "本地预筛失败，等待重新预筛"))
         .finally(() => {
           this.active.delete(host);
           this.pump();

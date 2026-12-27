@@ -1,4 +1,4 @@
-import { cloudSync, type CloudEnrichedSitePayload, type CloudMinerStats, type CloudSyncClient } from "./cloud-sync.js";
+import { cloudSync, type CloudMinerStats, type CloudSyncClient } from "./cloud-sync.js";
 import { dataForSeo, type BacklinkCompetitorItem, type DataForSeo, type SerpCompetitorItem } from "./dataforseo.js";
 import { DataForSeoError } from "./dataforseo-budget.js";
 import { z } from "zod";
@@ -327,6 +327,7 @@ export type MinedSiteEnricherResult = {
   unsupported: number;
   aiTagged: number;
   published: number;
+  pendingSync?: number;
 };
 
 export type MinedSiteEnricher = (
@@ -345,7 +346,7 @@ export type MinedSiteEnricher = (
  * 「谁挖掘，谁先在本地预筛 + 打完标签再传成品上云」统一加工器：
  * 1) 并发纯 HTTP 预筛（验活、抓取标题/提交入口/外链类型/语言/页面摘要/L1 HTTP 模板），暂不推裸站；
  * 2) 对存活站打包调用本机 AI 批量补齐五维标签（复用共享词典；无模型或失败时优雅降级保留预筛标签）；
- * 3) 将成品站点（站点 + 完整属性 + 全套标签 + L1 HTTP 模板）一次性原子提交到 LazyDR 共享库。
+ * 3) 释放本机加工完毕的站点，定时任务复核资料、打包标签与可用的 HTTP 模板，逐批同步。
  */
 export async function enrichAndPublishMinedSites(
   store: LinkStore,
@@ -416,65 +417,16 @@ export async function enrichAndPublishMinedSites(
     }
   }
 
-  // 3. 打包成品一次性原子上传到 LazyDR 云端共享库
-  const cloud = options.cloud ?? cloudSync;
-  if (options.publishToCloud && cloud.configured) {
-    const payloads: CloudEnrichedSitePayload[] = [];
-    for (const host of uniqueHosts) {
-      const site = store.getSite(host);
-      if (!site) continue;
-      const tpl = store.getHttpTemplate(host, true);
-      payloads.push({
-        sourceHost: site.sourceHost,
-        entryUrl: site.entryUrl,
-        title: site.title,
-        linkType: site.linkType,
-        status: site.status,
-        blockCode: site.blockCode,
-        blockReason: site.blockReason,
-        attributes: site.attributes,
-        exploredAt: site.exploredAt,
-        tags: site.tags.map((t) => ({
-          dimension: t.dimension,
-          name: t.name,
-          source: t.source,
-          confidence: t.confidence,
-        })),
-        httpTemplate: tpl
-          ? {
-              kind: tpl.kind,
-              status: tpl.status,
-              pageUrl: tpl.pageUrl,
-              endpointUrl: tpl.endpointUrl,
-              method: tpl.method,
-              payloadFormat: tpl.payloadFormat,
-              fieldMap: tpl.fieldMap as Record<string, unknown>,
-              staticFields: tpl.staticFields,
-              hiddenFieldNames: tpl.hiddenFieldNames,
-              successHints: tpl.successHints,
-              contentFormat: tpl.contentFormat,
-            }
-          : null,
-      });
-    }
-    if (payloads.length) {
-      const res = await cloud.publishEnrichedSites(payloads);
-      if (res) {
-        summary.published = res.published;
-      } else {
-        // 兼容降级：若远程暂不支持 /v1/sites/publish-enriched，回退逐站推送不丢数据
-        for (const p of payloads) {
-          const site = store.getSite(p.sourceHost);
-          if (site) cloud.pushSite(site);
-          for (const t of p.tags) cloud.pushSiteTag(p.sourceHost, t.dimension, t.name, t.source, t.confidence);
-        }
-        summary.published = payloads.length;
-      }
-    }
+  // 3. 预筛和打标全部结束之后才允许后台收集，避免处理到一半时上传。
+  summary.pendingSync = 0;
+  for (const host of uniqueHosts) {
+    if (store.contributions.get(host)?.phase !== "mine") continue;
+    if (options.publishToCloud) store.contributions.finish(host);
+    else store.contributions.finish(host, "仅在本地处理");
+    if (store.contributions.get(host)?.phase === "ready") summary.pendingSync++;
   }
-
   console.log(
-    `[site-miner] 挖掘方成品加工完成：处理 ${uniqueHosts.length} 站（存活 ${summary.live} / 死站 ${summary.dead} / 不支持 ${summary.unsupported}），AI 打标 ${summary.aiTagged} 站，上传共享库 ${summary.published} 站`,
+    `[site-miner] 本地加工完成：处理 ${uniqueHosts.length} 站（存活 ${summary.live} / 死站 ${summary.dead} / 不支持 ${summary.unsupported}），AI 打标 ${summary.aiTagged} 站，待同步复核 ${summary.pendingSync} 站`,
   );
   return summary;
 }

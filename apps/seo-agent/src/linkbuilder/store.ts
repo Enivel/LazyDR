@@ -6,6 +6,7 @@ import { cloudSync, type CloudPullDelta } from "./cloud-sync.js";
 import type { Recipe, RecipeStep } from "./replay.js";
 import { extractMarkdownLinks, markdownToHtml, slugify } from "./markdown.js";
 import { TagStore } from "./tag-store.js";
+import { SiteContributions, type Preparation } from "./site-contributions.js";
 import {
   BLOCK_CODES, BOOST_LINK_STATUSES, DEFAULT_PUBLISH_MIX, JOB_STATUSES, POSTED_JOB_STATUSES, PUBLISH_MIX_BUCKETS,
   type Article, type ArticleChannel, type ArticlePublication, type ArticlePublishMode, type ArticleStats,
@@ -466,6 +467,7 @@ function shuffleInPlace<T>(items: T[], rand: () => number = Math.random): T[] {
 export class LinkStore {
   /** Tag dictionary and site tags (shares this database). */
   readonly tags: TagStore;
+  readonly contributions: SiteContributions;
   private onBatchReplenished: ((jobIds: string[], runWhilePaused: boolean) => void) | null = null;
 
   setOnBatchReplenished(handler: ((jobIds: string[], runWhilePaused: boolean) => void) | null) {
@@ -643,6 +645,7 @@ export class LinkStore {
         ON lb_project_monitor_history(project_id, checked_at DESC);
     `);
     this.tags = new TagStore(this.db, this.persist);
+    this.contributions = new SiteContributions(db, persist);
   }
 
   /** Runs after the backlink tables exist. */
@@ -758,7 +761,7 @@ export class LinkStore {
     return this.syncSitesFromBacklinksWithHosts().added;
   }
   /** 同步反链库来源域名至外链库并返回新增域名列表（便于同步后自动触发零 Token 入库预筛）。 */
-  syncSitesFromBacklinksWithHosts(): { added: number; hosts: string[] } {
+  syncSitesFromBacklinksWithHosts(prepare?: Preparation): { added: number; hosts: string[] } {
     const ts = now();
     const newlyAdded = this.all(`
       SELECT r.source_host FROM backlink_records r
@@ -776,6 +779,9 @@ export class LinkStore {
       LEFT JOIN backlink_domain_analysis a ON a.source_host = r.source_host
       LEFT JOIN backlink_link_type_tags lt ON lt.id = a.link_type_tag_id
       GROUP BY r.source_host`, [ts, ts]);
+    if (prepare) {
+      for (const host of newlyAdded) this.contributions.begin(host, prepare, cloudSync.canContribute);
+    }
     this.persist();
     return { added: newlyAdded.length, hosts: newlyAdded };
   }
@@ -1738,14 +1744,49 @@ export class LinkStore {
     const row = this.one(`${this.siteSelect} WHERE site.source_host = ?`, [normalizeHost(host).host]);
     return row ? this.site(row) : null;
   }
-  addSite(url: string, title?: string | null): Site {
+  /** Skill 只写本机库。相同域名不会覆盖现有入口、状态、人工指导或任务。 */
+  importSites(rows: Array<{ row: number; url: string }>, prepare: Preparation) {
+    const hosts: string[] = [];
+    const skipped: Array<{ row: number; reason: "duplicate" | "blacklisted" }> = [];
+    const ts = now();
+    this.tx(() => {
+      for (const item of rows) {
+        const { host, url } = normalizeHost(item.url);
+        if (this.isBlacklisted(host)) {
+          skipped.push({ row: item.row, reason: "blacklisted" });
+          continue;
+        }
+        this.db.run("INSERT OR IGNORE INTO lb_sites(source_host,entry_url,created_at,updated_at) VALUES (?,?,?,?)", [host, url, ts, ts]);
+        if (this.db.getRowsModified() === 0) {
+          skipped.push({ row: item.row, reason: "duplicate" });
+          continue;
+        }
+        this.contributions.begin(host, prepare, cloudSync.canContribute);
+        hosts.push(host);
+      }
+    });
+    if (hosts.length) this.persistNow();
+    return { hosts, skipped };
+  }
+
+  addSite(url: string, title?: string | null, prepare: Preparation = "incomplete"): Site {
     const { host, url: entryUrl } = normalizeHost(url);
+    const exists = this.one("SELECT status FROM lb_sites WHERE source_host=?", [host]);
     this.tx(() => {
       const ts = now();
-      this.db.run("INSERT INTO lb_sites (source_host,entry_url,title,created_at,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(source_host) DO UPDATE SET entry_url=excluded.entry_url, updated_at=excluded.updated_at", [host, entryUrl, title ?? null, ts, ts]);
+      if (!exists) {
+        this.db.run("INSERT INTO lb_sites(source_host,entry_url,title,created_at,updated_at) VALUES (?,?,?,?,?)",
+          [host, entryUrl, title ?? null, ts, ts]);
+        this.contributions.begin(host, prepare, cloudSync.canContribute);
+        return;
+      }
+      this.db.run("UPDATE lb_sites SET entry_url=?, updated_at=? WHERE source_host=?", [entryUrl, ts, host]);
+      if (this.contributions.get(host) && exists.status === "unexplored" && prepare !== "incomplete") {
+        this.contributions.begin(host, prepare, cloudSync.canContribute);
+      }
     });
     const site = this.getSite(host)!;
-    cloudSync.pushSite(site);
+    if (exists) cloudSync.pushSite(site);
     return site;
   }
   /** 仅在站点标题为空时回填抓取到的网页标题（不覆盖已有中文说明或人工标题）。 */
@@ -2519,6 +2560,7 @@ export class LinkStore {
           "INSERT OR IGNORE INTO lb_sites (source_host, entry_url, title, attributes_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
           [normalized.host, normalized.url, title, json(attrs), ts, ts],
         );
+        this.contributions.begin(normalized.host, "mine", cloudSync.canContribute);
       });
       const site = this.getSite(normalized.host);
       if (!site) continue;
@@ -2726,6 +2768,7 @@ export class LinkStore {
           "INSERT OR IGNORE INTO lb_sites (source_host, entry_url, title, attributes_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
           [normalized.host, normalized.url, title, json(attrs), ts, ts],
         );
+        this.contributions.begin(normalized.host, options.syncCloud === false ? "mine" : "prescreen", cloudSync.canContribute);
       });
       const site = this.getSite(normalized.host);
       if (!site) continue;
@@ -5278,7 +5321,12 @@ export class LinkStore {
       for (const b of delta.blacklist ?? []) {
         this.db.run("INSERT OR IGNORE INTO backlink_domain_blacklist (domain,created_at) VALUES (?,?)", [b.domain, b.created_at]);
       }
+      // 本页只查一次待发清单。旧副本不能覆盖待确认的站点、操作笔记或回放。
+      const pending = new Map(this.all("SELECT host,phase,notes,recipe FROM lb_site_contributions")
+        .map(row => [String(row.host), row]));
       for (const s of delta.sites ?? []) {
+        const item = pending.get(s.sourceHost);
+        if (item && item.phase !== "incomplete" && item.phase !== "details") continue;
         const existing = this.one("SELECT updated_at, status FROM lb_sites WHERE source_host = ?", [s.sourceHost]);
         if (!existing || String(s.updatedAt) >= String(existing.updated_at ?? "")) {
           this.db.run(
@@ -5300,17 +5348,20 @@ export class LinkStore {
         this.db.run(
           `INSERT INTO lb_site_tags (source_host,tag_id,source,state,confidence,created_at)
            VALUES (?,?,?,?,?,?)
-           ON CONFLICT(source_host,tag_id) DO UPDATE SET source=excluded.source, state=excluded.state, confidence=excluded.confidence`,
-          [st.sourceHost, tid, st.source, st.state, st.confidence, st.createdAt],
+           ON CONFLICT(source_host,tag_id) DO UPDATE SET source=excluded.source, state=excluded.state, confidence=excluded.confidence
+           WHERE ?=0`,
+          [st.sourceHost, tid, st.source, st.state, st.confidence, st.createdAt, Number(pending.has(st.sourceHost))],
         );
       }
       for (const p of delta.playbooks ?? []) {
+        if (pending.get(p.sourceHost)?.notes) continue;
         this.db.run(
           "INSERT OR IGNORE INTO lb_playbooks (source_host,version,ai_notes,human_guidance,author,change_note,created_at) VALUES (?,?,?,?,?,?,?)",
           [p.sourceHost, p.version, p.aiNotes, p.humanGuidance, p.author, p.changeNote, p.createdAt],
         );
       }
       for (const r of delta.recipes ?? []) {
+        if (pending.get(r.sourceHost)?.recipe) continue;
         const found = this.one("SELECT id FROM lb_recipes WHERE source_host = ? AND start_url = ? AND created_at = ?", [r.sourceHost, r.startUrl, r.createdAt]);
         if (found) {
           this.db.run(
@@ -5378,6 +5429,7 @@ export class LinkStore {
           this.db.run("DELETE FROM lb_recipes WHERE source_host = ?", [host]);
           this.db.run("DELETE FROM lb_site_tags WHERE source_host = ?", [host]);
           this.db.run("DELETE FROM lb_http_templates WHERE source_host = ?", [host]);
+          this.db.run("DELETE FROM lb_site_contributions WHERE host = ?", [host]);
           this.db.run("DELETE FROM lb_sites WHERE source_host = ?", [host]);
         } else if (tomb.entityType === "playbook" && typeof p.sourceHost === "string" && p.version != null) {
           this.db.run("DELETE FROM lb_playbooks WHERE source_host = ? AND version = ?", [p.sourceHost, Number(p.version)]);

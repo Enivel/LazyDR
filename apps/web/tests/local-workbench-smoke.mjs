@@ -50,6 +50,7 @@ test("production local entry serves full admin without credentials, and standard
       ["PATCH /api/publish/cloud/config", { enabled: false, configured: false }],
       ["GET /api/backlink-blacklist", { blacklist: [] }],
       ["POST /api/publish/projects", { fixtureOnly: true }],
+      ["POST /api/publish/sites/import", { added: 1, queued: 1 }],
     ]);
     const payload = pages.get(agentHits.at(-1));
     res.writeHead(payload ? 200 : 404, { "Content-Type": "application/json" });
@@ -127,6 +128,13 @@ test("production local entry serves full admin without credentials, and standard
   assert.ok(skill.text.includes(`${origin}/api/publish/projects`));
   assert.ok(skill.text.includes(`http://127.0.0.1:${agent.address().port}`));
   assert.equal((await call(port, "/setup.md")).text, skill.text);
+  assert.ok(skill.text.includes("POST /api/publish/sites/import") && skill.text.includes("import_sites"));
+  const siteImport = await call(port, "/api/publish/sites/import", {
+    method: "POST", headers: { origin, "sec-fetch-site": "same-origin", "content-type": "application/json" },
+    body: JSON.stringify({ urls: ["https://catalog.example.org/submit"] }),
+  });
+  assert.deepEqual(JSON.parse(siteImport.text), { added: 1, queued: 1 });
+  assert.equal(agentHits.at(-1), "POST /api/publish/sites/import");
   assert.doesNotMatch(skill.text, /Bearer |ebk_|mcp_|\/api\/auth\/device\//);
   assert.equal((await call(port, "/api/publish/projects", {
     method: "POST", headers: { origin, "sec-fetch-site": "same-origin", "content-type": "application/json" }, body: "{}",
